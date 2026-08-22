@@ -1,248 +1,248 @@
-# 새 모델 방정식 연구 의제 (Model Research Agenda)
+# New Model Equation Research Agenda
 
-> 전제(2026-06-22): OU/GARCH/Yang-Zhang/Black-Scholes도 등장 당시엔 "시장을 이기는 새 측정법"
-> 이었고 **알려지기 전까지** 엣지였다. 유동자산·빠른 시간축에서 *유명한 신호*는 붐벼서 해소됨
-> (우리 harness가 NQ 추세추종=엣지없음으로 확인). 따라서 엣지는 **(a) 구조적 비효율을 새로
-> 정식화한 모델 + (b) 당신만의 구조적 우위(인내·무벤치마크)**에서 나온다. 수식은 '자(尺)'이고
-> 엣지는 '어디에 겨누는가'다. **모든 후보는 harness(OOS·비용·DSR·블록부트스트랩)로 검증 전엔
-> 가설일 뿐.** 유명해서가 아니라 *내 자산에서 내 검증을 통과해서* 믿는다.
+> Premise (2026-06-22): OU/GARCH/Yang-Zhang/Black-Scholes were each, when they appeared, "a new way of measuring the market
+> that beat it," and each was an edge **until it became known**. In liquid assets on fast time scales, *famous signals* get
+> crowded and arbitraged away (our harness confirmed NQ trend-following = no edge). The edge therefore comes from **(a) a model
+> that newly formalizes a structural inefficiency + (b) your own structural advantage (patience, no benchmark)**. The equation
+> is the 'ruler'; the edge is 'where you aim it'. **Every candidate is only a hypothesis until the harness (OOS, costs, DSR,
+> block bootstrap) validates it.** We believe it not because it is famous but *because it passed my own tests on my own assets*.
 
-상태: ✅검증착수(이번세션) · 🔬제안(미구현) · 데이터요건 표기.
+Status: ✅ validation started (this session) · 🔬 proposed (not implemented) · data requirements noted.
 
 ---
 
-## 차세대 가설 (2026-06-23) — 5개 모델 기각에서 배운 필터로 설계
+## Next-generation hypotheses (2026-06-23) — designed around the filters learned from five model rejections
 
-### ★ 데이터 축 확장 — CBOE 옵션 IV/greeks 확보 성공 (2026-06-23, probe_data_sources)
-6개 모델 기각의 일관된 결론 = "봉데이터로는 추가 엣지 난망, 새 데이터축 필요". 실증 조사 결과:
-- **CBOE delayed_quotes JSON API = 확보됨**(무료·**무로그인·UA헤더만**·15분지연). 엔드포인트:
+### ★ Data-axis expansion — CBOE option IV/greeks successfully secured (2026-06-23, probe_data_sources)
+The consistent conclusion of six model rejections = "little further edge is available from bar data; a new data axis is needed." Survey findings:
+- **CBOE delayed_quotes JSON API = secured** (free, **no login, UA header only**, 15-minute delay). Endpoints:
   `cdn.cboe.com/api/global/delayed_quotes/options/{QQQ|USO|GLD}.json`, `/_SPX.json`, `/quotes/_VIX.json`.
-  **IV + 전체 greeks(delta/gamma/vega/theta/rho) + OI + bid/ask 미리계산 제공**(유료 databento도 안 줌).
-  **0DTE 포함**(QQQ/GLD 당일만기 확인). QQQ→MNQ, USO→CL, GLD→GC, SPX→NQ상관 프록시.
-- **되살아나는 모델**: ④VRP(기각사유=30일IV 희소 → **0DTE/단기IV로 지평 정합 해결**), GEX/감마핀
-  (현재 T=0.1 하드코딩 고장 → 실제 IV/gamma/OI로 재구현), **H1 자석의 진짜버전**=감마월(placebo로 죽은
-  '가정된 레벨' 대신 **측정된 딜러 포지셔닝** → placebo와 본질 구분). 15분지연 OK 이유: 포지셔닝은
-  느리게 변해 지연에 강함(방향예측과 다름).
-- **여전히 불가**: NQ/CL/GC 선물 L2호가창·tick = 유료(CME/databento). 무료 L2/tick은 Binance crypto만
-  (✅작동: 20단 호가+매수/매도구분 tick) — 단 자산 무관(BTC↔NQ 약상관·24/7), 방법론 PoC용만.
-- Yahoo 옵션 직접REST=401(crumb), yfinance 라이브러리로만.
-- **인프라 구축 완료(2026-06-23)**: `engine/data/cboe_feed.py`(CBOEFeed: fetch+캐시+백오프, extract_iv_term/
-  extract_gex), core `cboe_archive_check()` + run.py 배선(5분 루프, ts dedup) → `memory_store/cboe_iv_gex.jsonl`에
-  자산별 IV term(0~30DTE)+GEX(총/ZG/감마월/0DTE) 시계열 축적. `CBOE_ARCHIVE_ENABLED=True`. 260테스트.
-  검증: 3자산 실데이터 추출·저장·dedup OK(QQQ iv0=0.235, USO iv0=0.588, GLD iv0=0.223). 다음: 시계열
-  누적 후 **단기 VRP 재시도**(0DTE IV vs 실현, ultracode) → **GEX 재구현/감마월**(딜러 부호모델 정교화, ultracode).
-  주의: 현 GEX 부호는 단순 call+/put− 근사라 ZG가 spot서 멀 수 있음 — raw 저장했으니 부호모델 교체 시 재계산 가능.
+  **Supplies IV + full greeks (delta/gamma/vega/theta/rho) + OI + bid/ask, pre-computed** (paid databento does not).
+  **0DTE included** (same-day expiries confirmed for QQQ/GLD). QQQ→MNQ, USO→CL, GLD→GC, SPX→NQ correlation proxies.
+- **Models revived**: ④ VRP (rejection reason = 30-day IV too sparse → **horizon mismatch resolved with 0DTE/short-dated IV**), GEX/gamma pin
+  (currently broken by a hard-coded T=0.1 → reimplement with actual IV/gamma/OI), **the true version of the H1 magnet** = the gamma wall (**measured dealer
+  positioning** instead of the 'assumed levels' the placebo killed → essentially distinct from a placebo). Why the 15-minute delay is acceptable: positioning
+  changes slowly and is therefore robust to delay (unlike directional prediction).
+- **Still unavailable**: NQ/CL/GC futures L2 order book and tick data = paid (CME/databento). The only free L2/tick is Binance crypto
+  (✅ working: 20-level book + buy/sell-tagged ticks) — but the asset is unrelated (BTC↔NQ weakly correlated, 24/7), so it serves only as a methodology PoC.
+- Yahoo options direct REST = 401 (crumb); reachable only through the yfinance library.
+- **Infrastructure completed (2026-06-23)**: `engine/data/cboe_feed.py` (CBOEFeed: fetch + cache + backoff, extract_iv_term/
+  extract_gex), core `cboe_archive_check()` + run.py wiring (5-minute loop, ts dedup) → `memory_store/cboe_iv_gex.jsonl`
+  accumulates per-asset IV term (0–30DTE) + GEX (total/ZG/gamma wall/0DTE) time series. `CBOE_ARCHIVE_ENABLED=True`. 260 tests.
+  Verification: real-data extraction, storage and dedup OK on 3 assets (QQQ iv0=0.235, USO iv0=0.588, GLD iv0=0.223). Next: once the series
+  has accumulated, **retry short-horizon VRP** (0DTE IV vs realized, ultracode) → **reimplement GEX / gamma wall** (refine the dealer sign model, ultracode).
+  Caution: the current GEX sign is a naive call+/put− approximation, so ZG can sit far from spot — the raw data is stored, so it can be recomputed once the sign model is replaced.
 
-### GEX PoC (합성 과거 GEX, BS 감마 재계산) — 변동성 예보 유망·방향 기각 (2026-06-23, poc_gex_regime)
-방법: CBOE QQQ 체인 고정 + 과거 5분봉 spot으로 BS 감마 재계산 → 합성 GEX 시계열(OI/IV 현재값 고정=
-방법론 PoC). 검증: **숏감마 레짐 → 다음1h 변동성↑(0.00145 vs 0.00098, 48%↑) = 지지**, placebo 셔플
-이김(레짐 실재), GEX⊥후행변동성 상관 −0.36(부분독립=완전 재포장 아님). **방향(추세/회귀) 예보=기각**
-(자기상관 차이 미미). **부호모델 결함 발견**: naive call+/put−가 절대GEX 거의 음수(2315/12)→절대레짐 무의미,
-상대레짐(롤링중앙값)으로 우회해야 신호 보임. **결론: GEX=변동성 레짐 조건화 보조로 유망(방향엣지 아님,
-VRP와 같은 축). 선결 2개: ①부호모델 정교화(SqueezeMetrics식 딜러포지셔닝) ②라이브 GEX 누적(근사 제거).**
-다음: cboe_iv_gex.jsonl 누적 후 ultracode(부호모델 포함) + VRP 0DTE IV 재시도. atr_pct 대비 증분은 본검증.
+### GEX PoC (synthetic historical GEX, BS gamma recomputed) — promising for volatility forecasting, rejected for direction (2026-06-23, poc_gex_regime)
+Method: hold the CBOE QQQ chain fixed and recompute BS gamma against historical 5-minute spot → a synthetic GEX series (OI/IV frozen at current values =
+methodology PoC). Results: **short-gamma regime → higher volatility over the next 1h (0.00145 vs 0.00098, +48%) = supported**, beats the shuffled
+placebo (the regime is real), GEX⊥trailing-volatility correlation −0.36 (partially independent = not a pure repackaging). **Directional (trend/reversion) forecasting = rejected**
+(the autocorrelation difference is negligible). **Sign-model defect found**: with naive call+/put−, absolute GEX is nearly always negative (2315/12) → absolute regimes are meaningless,
+and the signal appears only when routed through relative regimes (rolling median). **Conclusion: GEX is promising as an auxiliary conditioner on the volatility regime (not a directional edge,
+the same axis as VRP). Two prerequisites: (1) refine the sign model (SqueezeMetrics-style dealer positioning); (2) accumulate live GEX (removing the approximation).**
+Next: once cboe_iv_gex.jsonl has accumulated, ultracode (including the sign model) + retry VRP with 0DTE IV. The increment over atr_pct is the real test.
 
-### ★★ 데이터 축 2차 — CBOE 지수 quote는 실시간(12초)! (2026-06-23, probe_data_sources2)
-**핵심: CBOE delayed_quotes/options는 15분 지연이나 /quotes/(지수)는 실시간(~12초).**
-- `cdn.cboe.com/api/global/delayed_quotes/quotes/_VIX1D.json`(+_VIX9D/_VIX/_VIX3M/_VVIX): 무료·무로그인·
-  **실시간**. **VIX1D = SPX 0DTE 옵션 1일 기대변동성 = 사용자가 원한 "실시간 0DTE IV" 시장집계판.**
-  VIX 텀구조(1D/9D/30D/3M) = atr_pct(후행)와 직교한 **선행 변동성 기간구조 축**(콘탱고/백워데이션=스트레스
-  선행), VVIX=vol-of-vol(꼬리위험). → **VRP 실시간 부활**(VIX1D vs 실현, 지평정합+실시간).
-- **구현**: cboe_feed.fetch_vol_term()→VolTerm(slope_1d_30d 등), core.cboe_archive_check가 memory_store/
-  cboe_volterm.jsonl에 실시간 텀 아카이빙. 검증: VIX1D 12.42/VIX 20.1/slope −7.74(콘탱고). 260테스트.
-- **Binance(비미국, geo OK)**: funding/OI/long-short/taker 전부 작동(3.3초). 위험선호 선행(BTC↔위험자산).
-- Yahoo는 ^VIX 본체만 15분, ^VIX1D/9D/3M은 어제종가(미사용). CBOE 압도.
-- **여전히 무료 불가 확정**: 선물 tick·실거래량·L2(CME OAuth/databento 유료). crypto만(자산무관 PoC용).
-- 사용자 지침(2026-06-23): 소스 운영국가 무관, 확보가능성이 핵심 → 비미국(Binance 등)·crypto옵션
-  (Deribit 실시간 IV/greeks) 후보 적극 고려 가능. 단 NQ/CL/GC 직접연결 강한 건 CBOE 옵션/VIX텀.
+### ★★ Data axis, round 2 — CBOE index quotes are real-time (12 seconds)! (2026-06-23, probe_data_sources2)
+**Key point: CBOE delayed_quotes/options is delayed 15 minutes, but /quotes/ (indices) is real-time (~12 s).**
+- `cdn.cboe.com/api/global/delayed_quotes/quotes/_VIX1D.json` (+_VIX9D/_VIX/_VIX3M/_VVIX): free, no login,
+  **real-time**. **VIX1D = the 1-day expected volatility of SPX 0DTE options = the market-aggregate version of the "real-time 0DTE IV" the user wanted.**
+  The VIX term structure (1D/9D/30D/3M) is a **leading volatility term-structure axis** orthogonal to atr_pct (which is trailing) (contango/backwardation = a leading
+  stress indicator), and VVIX = vol-of-vol (tail risk). → **VRP revived in real time** (VIX1D vs realized; horizon-matched and real-time).
+- **Implementation**: cboe_feed.fetch_vol_term() → VolTerm (slope_1d_30d, etc.); core.cboe_archive_check archives the real-time term structure to memory_store/
+  cboe_volterm.jsonl. Verification: VIX1D 12.42 / VIX 20.1 / slope −7.74 (contango). 260 tests.
+- **Binance (non-US, geo OK)**: funding/OI/long-short/taker all working (3.3 s). A leading indicator of risk appetite (BTC↔risk assets).
+- Yahoo carries only ^VIX itself at a 15-minute delay; ^VIX1D/9D/3M are yesterday's close (unused). CBOE dominates.
+- **Confirmed still unavailable for free**: futures tick data, actual volume, L2 (CME OAuth/databento are paid). Crypto only (asset-agnostic PoC use).
+- User directive (2026-06-23): the country a source operates from is irrelevant, obtainability is what matters → non-US sources (Binance etc.) and crypto options
+  (Deribit real-time IV/greeks) may be actively considered. That said, the strongest direct links to NQ/CL/GC are CBOE options and the VIX term structure.
 
-### 기각에서 배운 5가지 필터 (새 가설이 통과해야 함)
-1. **유동 매크로 자산 5분 방향예측은 효율적** — 리드-래그·VRP 다 여기서 죽음. → 엣지는 *덜 유동적이거나
-   비정보적 압력이 있는* 곳.
-2. **데이터 지평 정합** — 30일 IV로 5분 거래(VRP) = 미스매치. 신호 지평이 거래 지평(5~30분)과 같아야.
-3. **기존 피처 재포장 금지** — 레짐OU의 θ가 jump/vol 재포장이라 증분 0. **새 정보축**이어야.
-4. **동시반영 정보는 거래불가** — lag≥1에 살아남아야(리드-래그가 못 넘은 벽).
-5. **"왜 차익소진 안 되는가"의 구조적 답** — 살아남은 CL 페이드의 본질 = *비정보적 과잉반응*. 새 가설도
-   "왜 이 비효율이 지속되는가"(제약된 참여자·차익한계·행동편향·강제흐름)를 먼저 답해야.
+### Five filters learned from the rejections (a new hypothesis must pass them)
+1. **Five-minute directional prediction on liquid macro assets is efficient** — lead-lag and VRP both died here. → The edge lies where markets are *less liquid or
+   subject to non-informational pressure*.
+2. **Horizon matching of the data** — trading on a 5-minute clock off 30-day IV (VRP) is a mismatch. The signal horizon must match the trading horizon (5–30 minutes).
+3. **No repackaging of existing features** — the θ of regime-switching OU was a repackaging of jump/vol, so its increment was 0. It must be a **new information axis**.
+4. **Contemporaneously-reflected information is untradeable** — it must survive at lag ≥ 1 (the wall lead-lag could not clear).
+5. **A structural answer to "why isn't this arbitraged away?"** — the essence of the CL fade that survived = *non-informational overreaction*. A new hypothesis must first
+   answer "why does this inefficiency persist?" (constrained participants, limits to arbitrage, behavioral bias, forced flow).
 
-### 핵심 통찰 — 엣지의 원천을 "예측"에서 "비정보적 압력"으로 전환
-효율적시장은 *정보적* 거래를 차익소진한다. 그러나 **비정보적(강제/기계적/행동적) 거래는 가격에 압력을
-남기고 차익거래 한계 때문에 지속**된다. 블랙숄즈가 "복제"라는 새 관점이었듯, 우리의 새 관점 =
-**"누가 가격을 정보 없이 밀고 있는가"를 측정**. 아래 후보는 전부 이 축.
+### Core insight — shift the source of edge from "prediction" to "non-informational pressure"
+Efficient markets arbitrage away *informational* trading. But **non-informational (forced, mechanical, behavioral) trading leaves pressure in prices and
+persists because of the limits to arbitrage**. Just as Black-Scholes was the new perspective of "replication," our new perspective is
+**measuring "who is pushing the price without information."** Every candidate below sits on this axis.
 
-### 후보 H1 — 가격 레벨 자석/장벽 — 도출·검증·PoC 완료 → **기각(미적용)** (2026-06-23, wf_8b845820)
-가설: 전일H/L·라운드·야간레인지에 손절클러스터 → 자석/돌파. 적대검증 4critical+1major(실증반증 아닌
-**구현하면 거짓엣지** 처방): vol_at_level=변동성 재포장(pseudo-vol=봉폭), PDH/PDL/ONH/ONL 미구현
-(day_high는 장중 trailing=미래누출), revert_freq=reversion 라벨 재포장, 동시봉 진입 누출. 핵심 처방=
-**placebo-level 검정**(진짜 클러스터면 PDH/라운드만 +EV, 무작위격자=0이어야).
-**PoC(backtest_levels, 교정 적용: PDH/PDL/ROUND 인과확정 + 거부윅 페이드 + placebo + 비용차감)**:
-**6코호트(실제3+placebo3) 전부 비용후 음수** — MNQ 실제 −0.086 vs placebo −0.046(실제가 더 나쁨),
-CL −0.024 vs −0.052(실제>placebo지만 둘다 음수), GC −0.114 vs −0.068. boot_p 0.65~0.99 전부 비유의.
-OU직교 코호트(|dev13|<2)도 음수. **결론: 거부윅 레벨페이드는 비용 못 넘고 placebo와 무차이 = 변동성/OU
-재포장. 레벨 정체성에 특별함 없음. 미적용·모듈 미빌드.** 재시도: L2 호가창 데이터(진짜 클러스터 관측) 시.
+### Candidate H1 — Price-level magnets/barriers — derivation, validation and PoC complete → **rejected (not deployed)** (2026-06-23, wf_8b845820)
+Hypothesis: stop clusters sit at the prior day's H/L, round numbers and the overnight range → magnet/breakout behavior. Adversarial review: 4 critical + 1 major (not empirical
+refutations but prescriptions against **building a false edge**): vol_at_level = a repackaging of volatility (pseudo-vol = bar range), PDH/PDL/ONH/ONL not implemented
+(day_high is an intraday trailing value = lookahead leakage), revert_freq = a repackaging of the reversion label, same-bar entry leakage. The key prescription =
+a **placebo-level test** (if the clusters are real, only PDH/round levels should be +EV and a random grid should be 0).
+**PoC (backtest_levels, corrections applied: causally-fixed PDH/PDL/ROUND + rejection-wick fade + placebo + costs deducted)**:
+**all 6 cohorts (3 real + 3 placebo) are negative after costs** — MNQ real −0.086 vs placebo −0.046 (the real one is worse),
+CL −0.024 vs −0.052 (real > placebo, but both negative), GC −0.114 vs −0.068. boot_p 0.65–0.99, all insignificant.
+The OU-orthogonal cohort (|dev13|<2) is negative as well. **Conclusion: the rejection-wick level fade cannot clear costs and is indistinguishable from the placebo = a repackaging of
+volatility/OU. There is nothing special about level identity. Not deployed; module not built.** Retry when L2 order-book data (real cluster observation) becomes available.
 
-### 후보 H2 — 만기·롤오버·리밸런싱 강제흐름 (constrained-flow) ★최우선
-- **구조적 비효율**: 분기 선물만기·월말 리밸런싱·옵션 OPEX·인덱스 재구성 시 **비정보적 강제 거래**가
-  가격압력. 이들은 *예측 가능한 시각*에 *방향성 압력*을 만들고, 정보가 아니라 의무라서 차익소진 안 됨.
-- **수식**: 이벤트 캘린더(롤 D-2, OPEX 3주차 금, 월말 N일) 주변 조건부 드리프트 E[r | event_window, t_to_event].
-  GEX(감마 핀닝)도 여기 — 단 BS 감마를 *제대로*(실제 DTE·IV term) 재구현해 OPEX 주 핀 강도 측정.
-- **데이터**: 봉 + 캘린더(롤오버 인프라 이미 有). GEX는 기존 모듈 수리 필요.
-- **기각위험**: 이벤트 표본 적음(분기/월 단위)→수년 누적 필요. 인과는 명확(시각 사전확정).
+### Candidate H2 — Expiry, rollover and rebalancing forced flow (constrained flow) ★ top priority
+- **Structural inefficiency**: quarterly futures expiry, month-end rebalancing, option OPEX and index reconstitution generate **non-informational forced trades** that
+  press on price. They create *directional pressure* at *predictable times*, and because they are obligations rather than information they are not arbitraged away.
+- **Formulation**: conditional drift around an event calendar (roll D-2, third-Friday OPEX, last N days of the month): E[r | event_window, t_to_event].
+  GEX (gamma pinning) belongs here too — but BS gamma must be reimplemented *properly* (actual DTE, IV term) to measure pin strength in OPEX week.
+- **Data**: bars + calendar (rollover infrastructure already exists). GEX needs the existing module repaired.
+- **Rejection risk**: the event sample is small (quarterly/monthly cadence) → several years of accumulation required. Causality is clear (timing is fixed in advance).
 
-### 후보 H3 — 세션 경계 미시구조 (개장 경매·마감 MOC·세션 핸드오프) ★유력
-- **구조적 비효율**: 개장 30분(가격발견 미완)·마감 30분(MOC 불균형)·세션 전환(아시아→런던→NY, 유동성·
-  참여자 구성 급변)에 구조적 패턴. 야간 얇은 유동성서 형성된 가격이 본장 개장 시 재평가(갭 페이드/지속).
-- **수식**: 세션버킷 조건부, 야간레인지/갭크기 × 개장후 드리프트. 이미 가진 일중 변동성 계절성의 *방향* 버전.
-- **데이터**: 봉 + 세션시각(보유). **주의**: 메모리 liquidity_grab는 *광역 세션아크=0* 판정 → 갭/경계
-  *국소*만 좁혀 재검(광역 아크 아님).
-- **기각위험**: 세션아크 일부 이미 기각. 갭/경매 국소로 한정해야.
+### Candidate H3 — Session-boundary microstructure (opening auction, closing MOC, session handoff) ★ strong candidate
+- **Structural inefficiency**: structural patterns in the first 30 minutes (price discovery incomplete), the last 30 minutes (MOC imbalance) and at session transitions
+  (Asia→London→NY, where liquidity and participant composition shift abruptly). Prices formed in thin overnight liquidity are repriced at the cash open (gap fade/continuation).
+- **Formulation**: conditional on session buckets, overnight range / gap size × post-open drift. The *directional* version of the intraday volatility seasonality we already have.
+- **Data**: bars + session timestamps (already held). **Caution**: memory's liquidity_grab verdict was *broad session arc = 0* → re-test only the *local* gap/boundary
+  effects (not the broad arc).
+- **Rejection risk**: part of the session arc has already been rejected. Must be confined to local gap/auction effects.
 
-### 후보 H4 — 교차자산 변동성 전이 (volatility spillover, 방향 아님) 🔬
-- **구조적 비효율**: 수익률 리드-래그는 차익소진(기각)됐으나 **변동성은 더 지속적·예측가능**. 한 자산의
-  점프/변동성 급증이 다른 자산의 *후속 변동성*을 예고(공포 전이). 변동성 차익은 수익률보다 덜 붐빔.
-- **수식**: 교차 변동성 Granger / 한 자산 jump_t → 타 자산 RV_{t+1..h}. 출력=방향이 아니라 **변동성 레짐
-  예보** → 페이드/추세 전략의 *조건화*(VRP가 하려던 걸 외부 IV 없이 내부 변동성 전이로).
-- **데이터**: xasset_5m(누적 중). 리드-래그와 달리 lag≥1 변동성에 정보 잔존 가능성↑.
-- **기각위험**: 방향 엣지 아님(조건화만). 변동성 전이도 유동자산서 빠를 수 있음.
+### Candidate H4 — Cross-asset volatility spillover (volatility, not direction) 🔬
+- **Structural inefficiency**: return lead-lag has been arbitraged away (rejected), but **volatility is more persistent and more predictable**. A jump or volatility
+  spike in one asset foreshadows *subsequent volatility* in another (fear contagion). Volatility arbitrage is less crowded than return arbitrage.
+- **Formulation**: cross-asset volatility Granger causality / jump_t in one asset → RV_{t+1..h} in another. The output is not direction but a **volatility-regime
+  forecast** → used to *condition* fade/trend strategies (what VRP was trying to do, but through internal volatility spillover instead of external IV).
+- **Data**: xasset_5m (accumulating). Unlike returns, volatility is more likely to retain information at lag ≥ 1.
+- **Rejection risk**: not a directional edge (conditioning only). Volatility spillover may also be fast in liquid assets.
 
-### 후보 H5 — 실현변동성 term-structure 평균회귀 (내부 VRP 대용) 🔬
-- **구조적 비효율**: VRP는 외부 IV 희소로 죽음. 대신 **자기 실현변동성의 단기/장기 비율**로 변동성
-  평균회귀를 직접 측정(외부 데이터 불요, 지평 정합). 단기RV≫장기RV면 변동성 하락 기대 → 페이드장 조건.
-- **수식**: VR(t)=RV_short(w1)/RV_long(w2), 평균회귀. atr_pct의 *비율·예측* 버전(재포장 위험 검증 필수).
-- **데이터**: 봉만(보유). 지평 정합 ✓.
-- **기각위험**: atr_pct 재포장일 수 있음(레짐OU 교훈) → 증분검정 4-arm 필수.
-
----
-### 우선순위 (기각 필터 통과 가능성 × 데이터 가용성)
-**H1(레벨 자석)·H2(강제흐름)** = 새 정보축 + 구조적 지속성 + 봉데이터 충분 → 최우선 ultracode 후보.
-H3(세션경계) 유력하나 세션아크 일부 기각 이력. H4·H5는 *조건화* 보조(방향 엣지 아님)·재포장 위험.
-공통: 전부 harness(OOS·비용·DSR·BH·블록부트)로 검증 후에만 채택. 데이터 적으면 yfinance PoC→누적 후 본검증.
+### Candidate H5 — Realized-volatility term-structure mean reversion (internal VRP proxy) 🔬
+- **Structural inefficiency**: VRP died because external IV is too sparse. Instead, measure volatility mean reversion directly from the **short/long ratio of our own
+  realized volatility** (no external data needed, horizon matched). If short-window RV ≫ long-window RV, volatility is expected to fall → conditions favor fading.
+- **Formulation**: VR(t)=RV_short(w1)/RV_long(w2), mean-reverting. The *ratio/predictive* version of atr_pct (repackaging risk must be tested).
+- **Data**: bars only (already held). Horizon matched ✓.
+- **Rejection risk**: it may be a repackaging of atr_pct (the lesson from regime OU) → a 4-arm incremental test is mandatory.
 
 ---
+### Priority (probability of passing the rejection filters × data availability)
+**H1 (level magnets) and H2 (forced flow)** = new information axis + structural persistence + bar data sufficient → top ultracode candidates.
+H3 (session boundaries) is a strong candidate, but part of the session arc has already been rejected. H4 and H5 are *conditioning* aids (not directional edges) and carry repackaging risk.
+Common to all: adopt only after harness validation (OOS, costs, DSR, BH, block bootstrap). If data is scarce, run a yfinance PoC → full validation once it accumulates.
 
-## 현황 보드 (구현·검증·라이브 + ultracode 큐) — 단일 참조
+---
 
-### 구현·라이브 배선 완료
-| 모델 | 수식(검증확정) | 적용 방법 | 백테스트 |
+## Status board (implemented, validated, live + ultracode queue) — single reference
+
+### Implemented and wired live
+| Model | Equation (validation confirmed) | How it is applied | Backtest |
 |---|---|---|---|
-| **② 점프분해** | RV=Σr², BV=(π/2)Σ\|r_t\|\|r_{t-1}\|, J=(RV−BV)/RV | jump_ratio·max_bar_share를 prob_model **피처**로(부호 데이터학습) | study_jump: 점프성 페이드 +0.233/PF2.74 vs 확산성 −0.198(가설 반전) |
-| **① 상대가치 KRV** | 2-컴포넌트: 느린 Kalman(β_t,α_t;q_α=0,Joseph) + 레벨잔차 OU/AR(1). z=(s−μ_s)/σ_s. 게이트 A(상태증분χ²)+B(동결채널)+C(회귀붕괴). CUSUM 제거 | `engine/quant/relval.py`. **라이브 Phase A shadow 배선**(RELVAL_SHADOW_ENABLED, Gold-DXY, xasset_5m, 거래0, relval_verdicts.jsonl) | backtest_relval(트리플배리어·비용): TP2.0/SL2.5 PF1.41/승63%/boot_p0.070(미확정·thin) |
-| **OU 페이드 + vol** | OU 반감기·기대회귀 + Yang-Zhang/EWMA/GARCH | edge_engine → EDGE_SHADOW/PAPER 라이브 | sanity_fade: CL 지배엣지 재현·NQ기각 |
+| **② Jump decomposition** | RV=Σr², BV=(π/2)Σ\|r_t\|\|r_{t-1}\|, J=(RV−BV)/RV | jump_ratio and max_bar_share as prob_model **features** (sign learned from data) | study_jump: jumpy fade +0.233/PF2.74 vs diffusive −0.198 (hypothesis reversed) |
+| **① Relative value KRV** | 2 components: slow Kalman (β_t,α_t; q_α=0, Joseph) + level-residual OU/AR(1). z=(s−μ_s)/σ_s. Gates A (state-increment χ²) + B (frozen channel) + C (reversion breakdown). CUSUM removed | `engine/quant/relval.py`. **Live Phase A shadow wiring** (RELVAL_SHADOW_ENABLED, Gold-DXY, xasset_5m, 0 trades, relval_verdicts.jsonl) | backtest_relval (triple barrier, costs): TP2.0/SL2.5 PF1.41 / 63% win / boot_p 0.070 (unconfirmed, thin) |
+| **OU fade + vol** | OU half-life and expected reversion + Yang-Zhang/EWMA/GARCH | edge_engine → EDGE_SHADOW/PAPER live | sanity_fade: CL dominant edge reproduced, NQ rejected |
 
-### ④ 인트라데이 VRP — 도출·검증·백테스트 완료 → **파킹(라이브 미적용)** (2026-06-23, wf_e1ef1599)
-`VRP_var=IV²−E[RV²]`, IV를 봉당 de-annualize, ATRpct 직교화 잔차로 페이드/추세 조건화(게이트 아닌 가산).
-적대검증 5/5 결함 적발(critical: 5분 누출·IV 세션마스크·E[RV] 코드불일치·confounding). **백테스트
-(backtest_vrp 4-arm, 세션마스크 등 교정 적용)**: ^VXN/^OVX/^GVZ가 RTH만 유효(IV봉 15~26%) → 페이드∩
-유효IV∩高VRP arm c/d **n≈0**, 검정 불가. arm b(ATR-only)는 CL PF1.95/boot_p0.040 유의. **결론: 30일
-IV는 일중 페이드 조건화엔 너무 희소(30일↔5분 미스매치 발현). VRP 라이브 미적용 — 모듈 미빌드.**
-교훈: 세션마스크/5분시프트 없이 야간 IV forward-fill했다면 가짜 高VRP 허위엣지 → 적대검증이 막음.
-재시도 조건: 단기 IV(9D/0DTE류) 데이터 조달 시.
+### ④ Intraday VRP — derivation, validation and backtest complete → **parked (not deployed live)** (2026-06-23, wf_e1ef1599)
+`VRP_var=IV²−E[RV²]`, with IV de-annualized per bar; the residual after orthogonalizing against ATRpct conditions fade/trend (additive, not a gate).
+Adversarial review found 5/5 defects (critical: 5-minute leakage, IV session mask, E[RV] code mismatch, confounding). **Backtest
+(backtest_vrp, 4 arms, session mask and other corrections applied)**: ^VXN/^OVX/^GVZ are valid only during RTH (15–26% of IV bars) → the fade ∩
+valid IV ∩ high VRP arms c/d have **n≈0**, so no test is possible. Arm b (ATR-only) is significant for CL at PF1.95 / boot_p 0.040. **Conclusion: 30-day
+IV is far too sparse to condition an intraday fade (the 30-day↔5-minute mismatch shows up in practice). VRP not deployed live — module not built.**
+Lesson: had we forward-filled overnight IV without the session mask and the 5-minute shift, we would have manufactured a fake high-VRP false edge → the adversarial review blocked it.
+Retry condition: when short-dated IV (9D/0DTE-type) data can be sourced.
 
-### ⑤ 레짐전환 OU — 도출·검증·백테스트 완료 → **기각(미적용)** (2026-06-23, wf_118e3476)
-`dX=θ(s_t)(μ−X)dt+σdW, θ(s_t)=softplus(w0+w·features)`; θ작음=그라인드=페이드OFF(그라인드 게이트 정식형).
-적대검증 5/5 결함(critical: θ가 변동성채널서 비식별·소표본 모순·**핵심전제 실증반증**). 검증자가
-study_grind_gate 직접 실행: "그라인드=−EV"는 MNQ가 견인했는데 MNQ는 이미 자산게이트 제외, **CL 수익
-페이드 10건 전부 강기울기인데 +0.30/PF14**(θ가 끄려는 게 유일 수익코호트). θ 5피처는 전부 이미
-prob_model 피처=재포장, 페이드표본 CL10/GC6=16건→자신의 규칙(피처당30)이 자동기각.
-**Stage1 백테스트(backtest_grind_stage1, 학습없는 half-life 게이트)**: CL baseline +3.00R → 어떤 HL_max도
-합R 하락(HL4 +0.95, HL8 +2.22) = 게이트가 손실 아닌 **수익 페이드를 제외**. CL 반감기 median 3.5봉
-(이미 빠른회귀)→"그라인드 페이드" 자체가 현 표본에 없음=고칠 문제 부재. **결론: 그라인드 게이트는
-학습형·단순형 모두 미적용. MNQ 칼받기는 자산게이트로 이미 해결.** 재시도: CL 페이드 표본 누적 후.
+### ⑤ Regime-switching OU — derivation, validation and backtest complete → **rejected (not deployed)** (2026-06-23, wf_118e3476)
+`dX=θ(s_t)(μ−X)dt+σdW, θ(s_t)=softplus(w0+w·features)`; small θ = grind = fade OFF (the formal version of the grind gate).
+Adversarial review found 5/5 defects (critical: θ is unidentifiable within the volatility channel, small-sample contradictions, **the core premise is empirically refuted**). The reviewer
+ran study_grind_gate directly: "grind = −EV" was driven by MNQ, but MNQ is already excluded by the asset gate, and **all 10 profitable CL
+fades occurred on steep slopes, at +0.30/PF14** (what θ wants to switch off is the only profitable cohort). All 5 θ features are already
+prob_model features = repackaging, and the fade sample of CL 10 + GC 6 = 16 trades automatically fails the design's own rule (30 per feature).
+**Stage 1 backtest (backtest_grind_stage1, a learning-free half-life gate)**: CL baseline +3.00R → every HL_max value lowers
+total R (HL4 +0.95, HL8 +2.22) = the gate excludes **profitable fades**, not losses. CL half-life has a median of 3.5 bars
+(already fast reversion) → "grind fades" simply do not exist in the current sample = there is no problem to fix. **Conclusion: the grind gate is not deployed
+in either its learned or its simple form. MNQ catching a falling knife is already handled by the asset gate.** Retry once more CL fade samples accumulate.
 
-### ③ 리드-래그 네트워크 — 도출·검증·PoC 완료 → **기각(미적용)** (2026-06-23, wf_57ed3709)
-시변 비대칭 교차상관(Λ_k=ρ^{A→B}−ρ^{B→A}) + 갭추종 래거 진입. 적대검증 **5/5 전원 critical**(가장 강한
-기각). 실증 PoC(60d 5m, n≈1920)가 도출단계서 자체 반증: **VIX→NQ 동시 ρ₀=−0.766인데 lag 1봉부터
-+0.04로 붕괴**(모든 lag≥1 |ρ|≤0.06), 예측 R²(lag1)≤0.0024 vs 필요 0.014(10배 미달), 방향적중 52%<필요
-56%, Λ_k는 0수렴·부호진동. **5분봉 유동 매크로 페어는 리드-래그 완전 차익소진** — 정보 전부 동시봉(거래
-불가)에 반영. 추가로 labeler 동시봉(close[i]) 체결 누출 함정도 적발(엣지 부재라 무의미). **모듈 미빌드.**
-재시도 조건: 저유동·관심분산 페어 또는 동일 실시간성 선물페어(NQ/CL/GC끼리) + 라이브 xasset 누적.
+### ③ Lead-lag network — derivation, validation and PoC complete → **rejected (not deployed)** (2026-06-23, wf_57ed3709)
+Time-varying asymmetric cross-correlation (Λ_k=ρ^{A→B}−ρ^{B→A}) + entry on the lagger following the gap. The adversarial review returned **5/5 all critical** (the strongest
+rejection). The empirical PoC (60d 5m, n≈1920) refuted it during the derivation stage itself: **VIX→NQ has a contemporaneous ρ₀=−0.766, yet from lag 1 bar onward it collapses
+to +0.04** (all lags ≥ 1 have |ρ|≤0.06), predictive R² (lag 1) ≤ 0.0024 vs the 0.014 required (10× short), directional hit rate 52% < the 56% required,
+and Λ_k converges to 0 with an oscillating sign. **For 5-minute liquid macro pairs, lead-lag is fully arbitraged away** — all the information is in the contemporaneous bar
+(untradeable). The review additionally caught the labeler's same-bar fill (close[i]) leakage trap (moot, as there is no edge). **Module not built.**
+Retry conditions: illiquid or attention-fragmented pairs, or futures pairs with identical real-time properties (NQ/CL/GC among themselves) + accumulated live xasset data.
 
-### ultracode 검증 큐 — 비어 있음 (5개 모델 모두 도출·검증 완료)
+### ultracode validation queue — empty (all 5 models derived and validated)
 
-### 교훈(이번 세션, ultracode wf_ee2a385e)
-적대적 검증 5/5가 KRV 원설계의 **치명적 내부모순** 적발(혁신-백색성 게이트 ⊥ |z|페이드). 2-컴포넌트로
-재설계. 또 합성 검증이 사양의 CUSUM 게이트가 정상데이터 30% 오경보임을 입증 → **실증>사양**으로 제거.
-"유명 수식은 도구, 가치는 도출+적대검증"이 실제로 그럴듯한 오답을 걸러냄.
+### Lessons (this session, ultracode wf_ee2a385e)
+The 5/5 adversarial review caught a **fatal internal contradiction** in the original KRV design (the innovation-whiteness gate ⊥ the |z| fade). Redesigned around 2
+components. Synthetic validation also proved that the spec's CUSUM gate false-alarms on 30% of normal data → removed on the principle that **empirics beat spec**.
+"Famous equations are tools; the value is in the derivation plus adversarial review" genuinely filtered out plausible-looking wrong answers.
 
 ---
 
-## 1. 크로스에셋 상대가치 / 상관붕괴 ✅
-**구조적 비효율**: 정상 관계(코인테그레이션)에서 벗어난 쌍은 되돌아온다. 대부분 *정적* 상관을
-쓰지만, 엣지는 괴리가 **'일시 과잉(되돌림)'인지 '레짐 변화(지속)'인지** 구분에 있다. 고차원
-(쌍×레짐)이라 완전차익에 자본이 커 부스러기가 남고, 당신은 괴리가 올 때까지 쉴 수 있다.
+## 1. Cross-asset relative value / correlation breakdown ✅
+**Structural inefficiency**: a pair that has drifted away from its normal (cointegrated) relationship reverts. Most people use *static* correlation,
+but the edge is in distinguishing whether the divergence is **a temporary overshoot (reverting) or a regime change (persistent)**. Because it is high-dimensional
+(pairs × regimes), full arbitrage takes large capital, so crumbs remain — and you can sit idle until a divergence arrives.
 
-**방정식(정통)**: 잔차 spread, 평균회귀 z-score
+**Equations (standard)**: residual spread, mean-reversion z-score
 ```
-s_t = log P_g(t) − (β_t·log P_d(t) + α_t)          # g=Gold, d=DXY, β_t=롤링 OLS 헤지비
-z_t = (s_t − mean_W s) / std_W s                    # |z|≥2 → 리치/치프
+s_t = log P_g(t) − (β_t·log P_d(t) + α_t)          # g=Gold, d=DXY, β_t=rolling OLS hedge ratio
+z_t = (s_t − mean_W s) / std_W s                    # |z|≥2 → rich/cheap
 ```
-**PoC 결과(study_relval, DXY-Gold 60d/5m, n>1000)**: z>+2 선행 −0.031%/t−2.87, z<−2 +0.019%/
-t+2.00 — 견고하나 **윈도우중첩으로 t과대**. 동반상승 이상(사용자 가설) 선행 −0.153%/72%하락(n18).
-**Kalman 확장 ✅구현·검증(engine/quant/relval.py, ultracode 워크플로우 wf_ee2a385e로 도출+적대검증)**:
-적대적 검증이 원 설계의 **치명적 내부모순**을 적발 — "혁신-백색성 게이트 + |z|페이드"는 양립불가
-(필터가 옳으면 혁신 백색→페이드할 것 없음; 엣지는 잔차 **레벨** 자기상관에 있음). 교정된 **2-컴포넌트**:
-① 느린 Kalman 상태추적(β_t, α_t; q_alpha=0 식별성), ② 레벨 잔차의 명시적 OU/AR(1) 평균회귀(ou_model
-재사용). z=(s−μ_s)/σ_s(레벨 std, NOT √F_t). 레짐붕괴 게이트=상태증분 χ²(A)+동결채널 평균이동(B)+
-회귀속도붕괴(C). **CUSUM(D)는 실증 제거**(레벨잔차 자기상관 phi~0.9 → 건강한 회귀도 부호지속 →
-정상데이터 30% 오경보; 검증자 예언 적중, 실증>사양). 임계는 사전 분리 holdout 동결(누출 0).
-**검증(study_relval_kalman, 합성+OOS)**: [1]Q=0==OLS(2e-6) [2]정상오경보 39%→**0%** [3]느린드리프트
-**Gate A 탐지(원 혁신게이트 0회)** [4]스파이크 거래보존 [5]DXY-Gold OOS 인과분리 95진입 +0.049%/t1.15.
-**데이터**: DXY/TNX/VIX 5m 아카이브(run.py, memory_store/xasset_5m) 누적 후 harness 본검증(DSR·블록부트).
+**PoC results (study_relval, DXY-Gold 60d/5m, n>1000)**: z>+2 leads to −0.031%/t−2.87, z<−2 to +0.019%/
+t+2.00 — robust, but **t is overstated by window overlap**. The co-rising anomaly (the user's hypothesis) leads to −0.153% with 72% down (n18).
+**Kalman extension ✅ implemented and validated (engine/quant/relval.py, derived and adversarially reviewed via ultracode workflow wf_ee2a385e)**:
+The adversarial review caught a **fatal internal contradiction** in the original design — "innovation-whiteness gate + |z| fade" are incompatible
+(if the filter is right the innovations are white, so there is nothing to fade; the edge lives in the autocorrelation of the residual **level**). The corrected **2-component** design:
+(1) slow Kalman state tracking (β_t, α_t; q_alpha=0 for identifiability), (2) explicit OU/AR(1) mean reversion of the level residual (reusing ou_model).
+z=(s−μ_s)/σ_s (level std, NOT √F_t). The regime-breakdown gate = state-increment χ² (A) + frozen-channel mean shift (B) +
+reversion-speed collapse (C). **CUSUM (D) was removed empirically** (the level residual has autocorrelation phi~0.9 → even healthy reversion produces sign persistence →
+30% false alarms on normal data; the reviewer's prediction was borne out, empirics beat spec). Thresholds are frozen on a pre-separated holdout (zero leakage).
+**Validation (study_relval_kalman, synthetic + OOS)**: [1] Q=0 == OLS (2e-6) [2] normal-data false alarms 39% → **0%** [3] slow drift
+**detected by Gate A (the original innovation gate fired 0 times)** [4] spike trades preserved [5] DXY-Gold OOS causal split, 95 entries, +0.049%/t1.15.
+**Data**: DXY/TNX/VIX 5m archive (run.py, memory_store/xasset_5m); full harness validation (DSR, block bootstrap) once accumulated.
 
-## 2. 점프-확산 분해 (bipower variation) ✅
-**구조적 비효율**: 5m수익률 = 연속확산(noise) + 점프(news/flow). 표준 변동성은 뭉뚱그려 둘을
-못 가른다. 페이드 생사가 여기서 갈림.
-**방정식**:
+## 2. Jump-diffusion decomposition (bipower variation) ✅
+**Structural inefficiency**: a 5m return = continuous diffusion (noise) + jumps (news/flow). Standard volatility lumps the two together and
+cannot separate them. Whether a fade lives or dies is decided here.
+**Equations**:
 ```
 RV = Σ r_t²,   BV = (π/2)Σ|r_t||r_{t-1}|,   J = max(0,(RV−BV)/RV),   σ_cont = √(BV/n)
 ```
-**검증 반전(study_jump)**: "확산 페이드/점프 회피" 가설 **기각**. 정반대 — **점프성(과잉반응
-스파이크) 과확장이 페이드 +EV**(풀링 +0.233/PF2.74), 확산성(느린 그라인드=추세)은 −EV(−0.198).
-경제적 의미: 한방 스파이크=스톱런/과잉반응→되돌림; 느린 그라인드=진짜 추세→칼받기.
-**구현**: 부호 가정한 게이트 폐기, `jump_ratio`·`max_bar_share`를 prob_model 피처로(부호 데이터학습).
-**데이터**: 기존 봉만. 완료.
+**Validation reversal (study_jump)**: the "fade diffusion / avoid jumps" hypothesis was **rejected**. The opposite holds — **overextension of a jumpy (overreaction
+spike) move is a +EV fade** (pooled +0.233/PF2.74), while diffusive moves (slow grind = trend) are −EV (−0.198).
+Economic reading: a one-shot spike = stop run / overreaction → snapback; a slow grind = a genuine trend → catching a falling knife.
+**Implementation**: the sign-assuming gate was scrapped; `jump_ratio` and `max_bar_share` become prob_model features (sign learned from data).
+**Data**: existing bars only. Complete.
 
-## 3. 정보흐름 리드-래그 네트워크 🔬
-**구조적 비효율**: NQ(주식)·CL(유가)·GC(실질금리)·DXY(달러)는 동시에 갱신 안 됨. 누가 리드하는지가
-레짐마다 바뀜(리스크오프=DXY/Gold 리드, 성장쇼크=NQ 리드). 리더에 이미 반영됐으나 래거드에 아직
-안 된 움직임 = 일시적 예측가능성.
-**방정식**: 시변 교차상관/전이엔트로피로 리더→래거드 방향 추정 후 임펄스응답 예측
+## 3. Information-flow lead-lag network 🔬
+**Structural inefficiency**: NQ (equities), CL (oil), GC (real rates) and DXY (dollar) do not update simultaneously. Which one leads
+changes by regime (risk-off = DXY/Gold lead, growth shock = NQ leads). A move already reflected in the leader but not yet in the
+lagger = temporary predictability.
+**Equations**: estimate the leader→lagger direction via time-varying cross-correlation / transfer entropy, then forecast with the impulse response
 ```
-ρ_k(t) = corr(r_lead(t−k..t), r_lag(t..t+k))  대 ρ_0;  |ρ_k|≫|ρ_0| & 유의 → 래거드 추종
+ρ_k(t) = corr(r_lead(t−k..t), r_lag(t..t+k))  vs ρ_0;  |ρ_k|≫|ρ_0| & significant → follow the lagger
 ```
-**데이터**: xasset_5m 누적 후. harness로 lag별 예측력 OOS 검증.
+**Data**: once xasset_5m has accumulated. OOS validation of predictive power by lag via the harness.
 
-## 4. 인트라데이 분산위험프리미엄(VRP) 🔬
-**구조적 비효율**: 내재변동성(옵션) vs 실현변동성 갭은 일봉에선 잘 알려졌으나 **자산별 인트라데이**
-(^VXN/NQ, ^OVX/CL, ^GVZ/GC — config에 이미 있음)는 덜 탐구됨. 후행 ATR이 아닌 **선행(내재)** 신호로
-추세-vs-페이드를 조건화.
-**방정식**:
+## 4. Intraday variance risk premium (VRP) 🔬
+**Structural inefficiency**: the gap between implied (option) and realized volatility is well known at the daily scale, but the **per-asset intraday**
+version (^VXN/NQ, ^OVX/CL, ^GVZ/GC — already in config) is less explored. Condition trend-vs-fade on a **leading (implied)** signal
+rather than on trailing ATR.
+**Equations**:
 ```
-VRP_t = IV(vol_ticker) − E[RV]_t(GARCH/YZ 예측)
-VRP 高 → 변동성 하락 기대 → 평균회귀 우대;  VRP 低/음 → 변동성 팽창 → 추세/돌파 우대
+VRP_t = IV(vol_ticker) − E[RV]_t(GARCH/YZ forecast)
+High VRP → volatility expected to fall → favor mean reversion;  Low/negative VRP → volatility expansion → favor trend/breakout
 ```
-**데이터**: ^VXN/^OVX/^GVZ 5m 아카이브(run.py에 추가됨). 누적 후 검증.
+**Data**: ^VXN/^OVX/^GVZ 5m archive (added to run.py). Validate once accumulated.
 
-## 5. 레짐전환 OU (상태의존 회귀속도) 🔬
-**구조적 비효율**: 평균회귀 속도 θ는 상수가 아니라 **시장 상태의 함수**(점프·변동성·다중일 위치).
-우리가 만든 맥락 피처(md_rpos, jump_ratio, atr_pct)를 θ에 직접 결합 → OU 일반화.
-**방정식**:
+## 5. Regime-switching OU (state-dependent reversion speed) 🔬
+**Structural inefficiency**: the mean-reversion speed θ is not a constant but **a function of the market state** (jumps, volatility, multi-day position).
+Feed the context features we built (md_rpos, jump_ratio, atr_pct) directly into θ → a generalization of OU.
+**Equations**:
 ```
 dX = θ(s_t)·(μ − X)dt + σ(s_t)dW,   θ(s_t)=softplus(w·features_t)
 ```
-θ가 클 때(빠른 회귀 예상)만 페이드. 현재 OU(상수 θ)의 자연 확장. prob_model이 사실상 이 조건부
-버전의 이산 근사 — 피처로 학습 중.
-**데이터**: 기존 봉 + 맥락 피처. prob_model 표본 충족 시 명시적 적합 가능.
+Fade only when θ is large (fast reversion expected). A natural extension of the current OU (constant θ). prob_model is effectively a discrete
+approximation of this conditional version — it is being learned through the features.
+**Data**: existing bars + context features. An explicit fit becomes possible once prob_model has enough samples.
 
 ---
 
-## 검증 규율 (모든 후보 공통)
-1. labeler 트리플배리어 + **비용차감**(costs).
-2. harness 워크포워드 + **Deflated Sharpe + 정상부트스트랩 + BH** (선택편향·자기상관 보정).
-3. 선행수익 측정은 **윈도우 중첩으로 t값 과대** → 블록부트스트랩으로 교정 필수.
-4. 살아남으면 shadow→paper→primary 격리 롤아웃(reversal 패턴). 죽으면 = 해소됐거나 없었던 것.
-5. 작은 표본 → 피처당 ≥30 라벨 게이트. 화려함보다 **표본·shrinkage**.
+## Validation discipline (common to all candidates)
+1. labeler triple barrier + **cost deduction** (costs).
+2. harness walk-forward + **deflated Sharpe + stationary bootstrap + BH** (correcting for selection bias and autocorrelation).
+3. Forward-return measurements have **t values inflated by window overlap** → correction by block bootstrap is mandatory.
+4. If it survives, roll out in isolation shadow→paper→primary (the reversal pattern). If it dies, it was either arbitraged away or never there.
+5. Small samples → a gate of ≥30 labels per feature. **Sample size and shrinkage** over sophistication.
 
-## 우선순위
-근시일: ①상대가치(PoC 견고, 데이터 누적 중) → ④VRP(데이터 누적 중, 강한 이론) →
-②점프피처(완료, prob_model 편입) → ⑤레짐OU(prob_model이 근사) → ③리드래그(데이터 필요).
+## Priority
+Near term: ① relative value (robust PoC, data accumulating) → ④ VRP (data accumulating, strong theory) →
+② jump features (complete, folded into prob_model) → ⑤ regime OU (approximated by prob_model) → ③ lead-lag (needs data).

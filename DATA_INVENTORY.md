@@ -1,107 +1,107 @@
-# 축적 데이터 인벤토리
+# Accumulated Data Inventory
 
-> **"전략 만들려는데 지금 쌓인 데이터 뭐 있냐"에 대한 답.**
-> 아래 현황표는 자동 생성이다. 최신화: `python research/data_inventory.py --md`
-> 수치만 빨리 보려면: `python research/data_inventory.py`
-
----
-
-## 1. 지금 바로 전략을 검증할 수 있는 데이터
-
-| 데이터 | 쓸 수 있는 것 | 상태 |
-|---|---|---|
-| **IG 5분봉** (MNQ·CL·GC) | 3개월·60세션. 5분봉 전략의 **주력 검증 표본** | 충분 |
-| **IG 1분봉** (MNQ·CL·GC) | 17일·14세션. 마이크로구조 탐색은 되나 **판정하기엔 부족** | 축적 중 |
-| **크로스에셋 5분봉** (DXY·^TNX·^VIX·^VXN·^GVZ·^OVX·QQQ·GLD·USO) | 상관붕괴·상대가치(칼만)·VRP 연구 | 2개월 |
-| **CBOE 옵션** (IV term·GEX·감마월) | 옵션 포지셔닝 기반 레짐. MNQ/CL/GC 프록시 ETF | 1.5개월 |
-| **VIX 기간구조** (1D/9D/30D/3M/VVIX) | 변동성 레짐·기간구조 슬로프 | 1.5개월 |
-| **리버설 판정 로그** 3.7만건 | 발화/미발화 **사유까지 전부** — 게이트 튜닝의 원자료 | 3개월 |
-| **AI 섀도우** 10만건 | AI 판단 vs 실제 이후 움직임. AI 레이어 감사용 | 3.5개월 |
-
-## 2. 아직 판정할 수 없는 것
-
-- **1분봉 전략**: 14세션뿐. 검정력 계산상 avg_r +0.10을 탐지하려면 MNQ 기준 **700거래 ≈ 129세션(6개월)**, +0.20이면 32세션(1.5개월)이 필요하다. 선례: `research/study_pullback_resume_0807.py` (눌림→횡보→재개 전략이 1분봉 17일에선 유의했으나 5분봉 3개월에서 부호 반전 → 기각). **재판정 목표: 60세션(~3개월), 2026-11월경**
-- **정량 edge / 상대가치**: 판정 로그가 각각 86건. 표본 대기 중.
+> **The answer to "I want to build a strategy — what data have we actually accumulated so far?"**
+> The status table below is auto-generated. To refresh it: `python research/data_inventory.py --md`
+> For just the numbers: `python research/data_inventory.py`
 
 ---
 
-## 3. 반드시 알아야 할 함정
+## 1. Data that can validate a strategy right now
 
-### ① IG 1분봉은 17일 롤링 — 방치하면 영구 소멸
-IG `1/MINUTE`는 한 번에 **최대 2만봉(약 17일)**만 준다. 그 이상 요청하면 빈 응답이다.
-`run.py`의 `_bar_archive_loop`가 30분마다(개장 중, 재시작 첫 틱 포함) 비어 있는 만큼만 자동
-누적하지만, **봇이 17일 넘게 꺼져 있으면 그 구간은 되돌릴 수 없다.**
-점검: `python research/build_1m_archive.py --status` (공백 14일 초과 시 경고)
-
-### ② NQ·GC는 Volume이 항상 0
-IG epic이 `IX.D.SUNNAS/SUNGOLD`(weekend perpetual)라 거래량 필드가 비어 있다.
-**볼륨 기반 신호는 CL 전용.** `bar_fusion` splice가 최근 구간 Yahoo 볼륨을 0으로 덮으므로
-라이브 `rvol_1m`도 MNQ/GC에선 항상 1.0(중립 폴백)이다.
-
-### ③ IG SUN* epic은 토요일에도 호가를 낸다
-CME는 닫혀 있는데 봉이 생긴다. 백테스트에 넣으면 **거래 불가능한 구간을 매매**하게 된다.
-반드시 개장 필터를 통과시킬 것 — `research/study_pullback_resume_0807.py`의 `cme_open_mask()`
-(일 18:00 ET ~ 금 17:00 ET, 매일 17–18시 정비 제외).
-
-### ④ xasset_5m은 Yahoo 소스 = 실시간 아님
-인트라데이 10~20분 지연. **상관·상대가치 연구용**이지 실행 타이밍 판단에 쓰면 안 된다.
-실시간이 필요하면 `ig_bars_*`를 쓸 것.
-
-### ⑤ 표본은 봉 수가 아니라 세션 수
-1분봉 2만봉은 "어마어마한 표본"처럼 보이지만, 일중 방향·레짐처럼 **세션당 하나씩 정해지는
-변수**를 쓰는 전략의 독립 표본은 14개뿐이다. 봉을 쪼갠다고 표본이 늘지 않는다.
-
-### ⑥ 일부 이력은 조용히 잘린다 (rolling cap)
-| 파일 | 상한 | 위치 |
+| Data | What it supports | Status |
 |---|---|---|
-| `trade_history.json` | 500건 | `engine/core.py:2004` |
-| `trade_history_reversal.json` | 1,000건 | `engine/core.py:2042` |
-| `trade_history_edge.json` | 1,000건 | `engine/core.py:2326` |
-| `trading_indicators_history.csv` | 10,000행 (≈11일) | `run.py:54` |
+| **IG 5m bars** (MNQ/CL/GC) | 3 months, 60 sessions. The **primary validation sample** for 5m strategies | Sufficient |
+| **IG 1m bars** (MNQ/CL/GC) | 17 days, 14 sessions. Enough to explore microstructure, but **not enough to decide** | Accumulating |
+| **Cross-asset 5m bars** (DXY·^TNX·^VIX·^VXN·^GVZ·^OVX·QQQ·GLD·USO) | Correlation-breakdown, relative value (Kalman) and VRP research | 2 months |
+| **CBOE options** (IV term, GEX, gamma month) | Options-positioning-based regime. Proxy ETFs for MNQ/CL/GC | 1.5 months |
+| **VIX term structure** (1D/9D/30D/3M/VVIX) | Volatility regime and term-structure slope | 1.5 months |
+| **Reversal verdict log**, 37k entries | Carries **the full reason** for both firing and not firing — the raw material for gate tuning | 3 months |
+| **AI shadow**, 100k entries | The AI's call vs the move that actually followed. For auditing the AI layer | 3.5 months |
 
-장기 분석이 필요하면 **잘리기 전에 따로 스냅샷**을 떠둘 것. 봉 아카이브·JSONL 로그는
-append-only라 안 잘린다.
+## 2. What cannot be decided yet
 
-### ⑦ 비용은 자산·타임프레임마다 6배 차이 난다
-왕복비용의 R환산 (`engine/quant/costs.py`, 실측 2026-08-07):
+- **1m-bar strategies**: only 14 sessions. By power calculation, detecting avg_r +0.10 on MNQ requires **700 trades ≈ 129 sessions (6 months)**; +0.20 requires 32 sessions (1.5 months). Precedent: `research/study_pullback_resume_0807.py` (a pullback → consolidation → resumption strategy was significant on 17 days of 1m bars but flipped sign over 3 months of 5m bars → rejected). **Re-decision target: 60 sessions (~3 months), around 2026-11**
+- **Quantitative edge / relative value**: 86 verdict-log entries each. Waiting on sample size.
 
-| 자산 | ATR₁ₘ | ATR₅ₘ | 왕복 | 1분봉 @sl1.5 | 5분봉 @sl1.5 |
+---
+
+## 3. Traps you must know about
+
+### ① IG 1m bars are a 17-day rolling window — neglect them and they are gone for good
+IG `1/MINUTE` returns at most **20,000 bars (about 17 days)** per request. Ask for more and you get an empty response.
+`_bar_archive_loop` in `run.py` automatically accumulates only whatever is missing, every 30 minutes (during market hours, including the first tick after a restart),
+but **if the bot stays off for more than 17 days, that stretch is unrecoverable.**
+Check with: `python research/build_1m_archive.py --status` (warns when the gap exceeds 14 days)
+
+### ② NQ and GC always report Volume 0
+The IG epics are `IX.D.SUNNAS/SUNGOLD` (weekend perpetuals), so the volume field is empty.
+**Volume-based signals are CL-only.** Because the `bar_fusion` splice overwrites the recent segment's Yahoo volume with 0,
+live `rvol_1m` is also always 1.0 (the neutral fallback) on MNQ/GC.
+
+### ③ IG SUN* epics quote on Saturdays as well
+CME is closed, yet bars still appear. Feed them into a backtest and you end up **trading a window in which trading is impossible.**
+Always pass the data through a market-open filter — `cme_open_mask()` in `research/study_pullback_resume_0807.py`
+(Sun 18:00 ET to Fri 17:00 ET, excluding the daily 17:00–18:00 maintenance break).
+
+### ④ xasset_5m is sourced from Yahoo = not real time
+It lags 10–20 minutes intraday. It is **for correlation and relative-value research**, and must not be used to judge execution timing.
+Use `ig_bars_*` when you need real time.
+
+### ⑤ The sample is the number of sessions, not the number of bars
+20,000 one-minute bars look like "an enormous sample", but for a strategy built on **variables that are fixed once per
+session** — such as the intraday direction or the regime — there are only 14 independent samples. Slicing bars finer does not create more samples.
+
+### ⑥ Some histories are truncated silently (rolling cap)
+| File | Cap | Location |
+|---|---|---|
+| `trade_history.json` | 500 entries | `engine/core.py:2004` |
+| `trade_history_reversal.json` | 1,000 entries | `engine/core.py:2042` |
+| `trade_history_edge.json` | 1,000 entries | `engine/core.py:2326` |
+| `trading_indicators_history.csv` | 10,000 rows (≈11 days) | `run.py:54` |
+
+If you need long-horizon analysis, **take a separate snapshot before the truncation happens**. The bar archives and the JSONL logs are
+append-only, so they are never truncated.
+
+### ⑦ Costs differ by up to 6× across assets and timeframes
+Round-trip cost converted to R (`engine/quant/costs.py`, measured 2026-08-07):
+
+| Asset | ATR₁ₘ | ATR₅ₘ | Round trip | 1m bars @sl1.5 | 5m bars @sl1.5 |
 |---|---|---|---|---|---|
 | MNQ | 11.74 | 27.57 | $1.50 | 0.043R | 0.018R |
 | GC | 1.553 | 4.539 | $2.50 | 0.107R | 0.037R |
 | CL | 0.079 | 0.188 | $3.00 | **0.252R** | 0.106R |
 
-**CL 1분봉은 진입당 1/4 R을 비용으로 낸다 — 사실상 실행 불가.** 새 전략을 설계하면
-비용부터 계산하고 시작할 것.
+**CL on 1m bars gives up a quarter of an R in costs per entry — effectively not executable.** When you design a new strategy,
+start by computing the cost.
 
 ---
 
-## 4. 검증은 반드시 하네스를 통과시킬 것
+## 4. Validation must always go through the harness
 
-`research/harness.py` — 데이터 스누핑 가드가 들어 있다.
+`research/harness.py` — it has data-snooping guards built in.
 ```python
 from research import harness
-harness.evaluate(df, symbol, signal_fn, grid)   # DSR + 부트스트랩 + BH FDR + 워크포워드
+harness.evaluate(df, symbol, signal_fn, grid)   # DSR + bootstrap + BH FDR + walk-forward
 ```
-- 라벨링은 `engine/quant/labeler.py` 트리플배리어(동일봉 SL 우선, 왕복비용 차감)
-- 통과 기준: n≥20, PF≥1.3, top5 기여<60%, **DSR≥0.95**, bootstrap p<0.05, 워크포워드 다수 폴드 +
-- 그리드 best를 고를 때 **최소 표본을 강제**할 것. 안 그러면 n=7짜리 우연이 뽑힌다.
-- 그리드 탐색보다 **가설 직접검정**(조건 통과군 vs 미통과군 비교)이 선택편향이 없어 더 강하다.
-- 방법론 전체: `ALARM_METHODOLOGY.md`
+- Labelling uses the triple barrier in `engine/quant/labeler.py` (same-bar SL takes priority, round-trip cost deducted)
+- Pass criteria: n≥20, PF≥1.3, top-5 contribution <60%, **DSR≥0.95**, bootstrap p<0.05, positive on a majority of walk-forward folds
+- When picking the best cell of a grid, **enforce a minimum sample size**. Otherwise you select an n=7 fluke.
+- Testing a hypothesis directly (comparing the group that passes the condition against the group that does not) is stronger than a grid search, because it carries no selection bias.
+- Full methodology: `ALARM_METHODOLOGY.md`
 
-**통제군 해석 주의**: "반대 방향으로 하면 −다"는 독립 증거가 **아니다**.
-원신호가 +net이면 반대는 자동으로 −gross−cost가 되어 반드시 음수다.
+**Careful with control-group interpretation**: "doing the opposite is negative" is **not** independent evidence.
+If the original signal is +net, the opposite is automatically −gross−cost and is therefore necessarily negative.
 
 ---
 
-## 5. 현황 (자동 생성)
+## 5. Current status (auto-generated)
 
 <!-- AUTO:START -->
-_이 절은 로컬 `memory_store/` 를 스캔해 자동 생성되는 자리표시자입니다.
-공개 저장소에는 실제 매매·시세 이력이 포함되지 않으므로 비어 있습니다.
-엔진을 한동안 돌린 뒤 인벤토리 스크립트를 실행하면 아래에 표가 채워집니다._
+_This section is a placeholder that is auto-generated by scanning the local `memory_store/`.
+The public repository contains no real trading or price history, so it is empty.
+Run the engine for a while and then run the inventory script, and a table will be populated below._
 
-| 저장소 | 심볼 | 행 | 기간 | 마지막 이후 공백 | 출처 |
+| Store | Symbol | Rows | Range | Gap since last | Source |
 |---|---|---|---|---|---|
-| _(로컬 실행 후 생성)_ | | | | | |
+| _(generated after a local run)_ | | | | | |
 <!-- AUTO:END -->
