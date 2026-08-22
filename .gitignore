@@ -1,0 +1,35 @@
+# ── Secrets — never commit ──
+.env
+*.key
+token.txt
+
+# ── Live trading state / personal data ──
+memory_store/
+position_state*.json
+trade_history*.json
+trading_indicators_history.csv
+*.jsonl
+.streak_state_*.tmp
+.squeeze_state_*.tmp
+
+# ── Dated personal work logs ──
+PATCH_NOTES_*.md
+
+# ── Python ──
+__pycache__/
+*.py[cod]
+*.pyc
+*.egg-info/
+.pytest_cache/
+venv/
+.venv/
+
+# ── Editors / tooling ──
+.idea/
+.vscode/
+.claude/
+
+# ── Logs / scratch ──
+*.log
+preflight.log
+scratch_*.py

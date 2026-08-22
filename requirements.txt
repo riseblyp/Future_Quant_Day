@@ -1,0 +1,22 @@
+# Runtime dependencies. Verified against the actual import graph of
+# run.py / engine/ / dashboard/ / tests/.
+#
+#   pip install -r requirements.txt
+#   python -m playwright install chromium     # one-time, for the IG token refresh
+
+# --- core / always required -------------------------------------------
+aiohttp>=3.9          # dashboard HTTP + WebSocket server, async HTTP client
+pandas>=2.0           # bar frames everywhere
+numpy>=1.24           # indicators, quant stack
+scipy>=1.11           # engine/analysis/gex.py, engine/quant/{prob_model,relval,volatility}.py
+pytz>=2023.3          # ET/KST session clocks (engine/config.py, market_schedule.py)
+requests>=2.31        # CBOE / news / social feeds
+yfinance>=0.2.40      # Yahoo Finance history leg of the bar fusion
+
+# --- optional, but the features below are inert without them ----------
+google-genai>=0.3     # `from google import genai` — the AI decision layer
+python-telegram-bot>=20.0   # `from telegram import Bot` — Telegram alerts
+playwright>=1.40      # headless Chromium that captures the IG session token
+
+# --- development ------------------------------------------------------
+pytest>=7.4

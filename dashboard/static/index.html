@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>PRO Quant v3.2 · Live</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body data-mode="–">
+  <div class="bg-layer"></div>
+  <div class="bg-grain"></div>
+
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-dot"></span>
+      <div class="brand-stack">
+        <span class="brand-name">PRO<span class="brand-thin">QUANT</span></span>
+        <span class="brand-ver">v3.2 · LIVE</span>
+      </div>
+    </div>
+
+    <div class="mode-badge" id="modeBadge" data-mode="–">
+      <span class="mode-letter" id="modeLetter">–</span>
+      <div class="mode-meta">
+        <div class="mode-name" id="modeName">Starting…</div>
+        <div class="mode-scan" id="modeScan">boot</div>
+      </div>
+    </div>
+
+    <div class="topbar-center">
+      <div class="pnl-block">
+        <div class="pnl-label">TODAY PnL</div>
+        <div class="pnl-value" id="pnlValue">$0</div>
+        <div class="pnl-sub" id="pnlSub"><span id="pnlWr">–</span> · <span id="pnlCount">0</span> trades</div>
+      </div>
+      <canvas id="pnlSpark" class="pnl-spark" width="220" height="42"></canvas>
+    </div>
+
+    <div class="stat-group">
+      <div class="stat"><span class="stat-label">VIX</span><span class="stat-value" id="statVix">–</span></div>
+      <div class="stat"><span class="stat-label">F&amp;G</span><span class="stat-value" id="statFg">–</span></div>
+      <div class="stat"><span class="stat-label">AI</span><span class="stat-value" id="statAi">–</span></div>
+      <div class="stat"><span class="stat-label">DD</span><span class="stat-value" id="statDD">OK</span></div>
+      <div class="stat stat-ws"><span class="stat-label">WS</span><span class="stat-value"><span class="ws-dot" id="wsDot" data-state="off"></span></span></div>
+    </div>
+
+    <div class="clock-block">
+      <div class="clock" id="clock">––:––:––</div>
+      <div class="clock-sub" id="clockSub">–</div>
+    </div>
+  </header>
+
+  <main class="grid">
+    <section class="panel cards-panel" id="assetCards">
+      <header class="panel-head">
+        <span class="panel-title">ASSETS</span>
+        <span class="panel-sub" id="cardsSub"></span>
+      </header>
+      <div class="cards-inner" id="cardsInner"></div>
+    </section>
+
+    <section class="panel narrative" id="narrativePanel" data-tab="narrative">
+      <header class="panel-head">
+        <span class="panel-title tabs" id="narrativeTabs">
+          <button class="tab-btn on" data-tab="narrative">NARRATIVE</button>
+          <button class="tab-btn"    data-tab="strategy">STRATEGY</button>
+          <button class="tab-btn"    data-tab="corr">CORR</button>
+        </span>
+        <span class="panel-sub" id="narrativeSub"></span>
+      </header>
+      <div class="narrative-body" id="narrativeBody">—</div>
+      <div class="strategy-body" id="strategyBody" hidden>—</div>
+      <div class="corr-body" id="corrBody" hidden>—</div>
+    </section>
+
+    <section class="panel news">
+      <header class="panel-head">
+        <span class="panel-title">NEWS</span>
+        <span class="panel-sub"><span class="dot live"></span> <span id="newsSub">0</span></span>
+      </header>
+      <ul class="news-list" id="newsList"></ul>
+    </section>
+
+    <section class="panel trades">
+      <header class="panel-head">
+        <span class="panel-title">TRADES</span>
+        <span class="panel-sub" id="tradesSub"></span>
+      </header>
+      <ul class="trades-list" id="tradesList"></ul>
+    </section>
+
+    <section class="panel reversal" id="reversalPanel">
+      <header class="panel-head">
+        <span class="panel-title">REVERSAL <span class="panel-tag">scalp · independent</span></span>
+        <span class="panel-sub" id="reversalSub">–</span>
+      </header>
+      <div class="reversal-body" id="reversalBody">
+        <div class="rev-positions" id="revPositions"></div>
+        <ul class="rev-trades-list" id="revTradesList"></ul>
+      </div>
+    </section>
+
+    <section class="panel edge" id="edgePanel">
+      <header class="panel-head">
+        <span class="panel-title">QUANT EDGE <span class="panel-tag">OU·KRV · paper/shadow</span></span>
+        <span class="panel-sub" id="edgeSub">–</span>
+      </header>
+      <div class="edge-relval" id="edgeRelval"></div>
+      <div class="reversal-body">
+        <div class="rev-positions" id="edgePositions"></div>
+        <ul class="rev-trades-list" id="edgeTradesList"></ul>
+      </div>
+    </section>
+
+    <section class="panel logs">
+      <header class="panel-head">
+        <span class="panel-title">LOG STREAM</span>
+        <span class="panel-sub">
+          <span class="log-level-toggle" id="logLevels">
+            <button data-lvl="info"  class="on">info</button>
+            <button data-lvl="warning" class="on">warn</button>
+            <button data-lvl="error" class="on">error</button>
+          </span>
+          <label class="filter"><input type="checkbox" id="logPause" /> pause</label>
+          <input type="text" id="logFilter" placeholder="filter…" />
+          <span id="logCount" class="log-count">0</span>
+        </span>
+      </header>
+      <div class="log-viewport" id="logViewport">
+        <div class="log-rows" id="logRows"></div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="bottom">
+    <div class="countdown">
+      <span class="countdown-label">next scan</span>
+      <div class="countdown-bar"><div class="countdown-fill" id="countdownFill"></div></div>
+      <span class="countdown-value" id="countdownValue">–</span>
+    </div>
+    <div class="footer-center" id="footerCenter"></div>
+    <div class="footer-right">
+      <span id="footerHost"></span>
+    </div>
+  </footer>
+
+  <script type="module" src="/static/main.js"></script>
+</body>
+</html>
