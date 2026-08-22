@@ -447,4 +447,85 @@ This repository starts **cold**, on purpose:
 
 ## License
 
-MIT — see [`LICENSE`](LICENSE).
+This repository ships **source only**. The author's own code is MIT — see [`LICENSE`](LICENSE).
+Every dependency below is installed by *you* from PyPI, so nothing third-party is redistributed
+here and none of the copyleft conditions are triggered by cloning, reading, or running this repo.
+The table is therefore mostly informational; the two subsections after it say where obligations
+actually attach.
+
+The one thing that genuinely constrains this project is not a software licence at all — it is the
+**terms of use of the data sources and the broker**. That is the last subsection, and it is the one
+worth reading.
+
+### Running from source (what almost everyone does)
+
+Nothing to comply with. Keep the copyright notices if you lift code out of a dependency into your
+own project, and that is the whole of it. `pip` installs each licence file alongside its package.
+
+The front end is self-contained: `dashboard/static/vendor/` holds the one third-party JavaScript
+module, and no webfont or CDN is fetched at page load, so the dashboard runs air-gapped.
+
+### Dependency licences
+
+| Dependency | License (SPDX) | What it obliges you to do |
+|---|---|---|
+| `python-telegram-bot` | `LGPL-3.0-only` | The only copyleft component in the stack. Fine to import and run. If you **redistribute** it — bundled in a PyInstaller/py2exe binary, a Docker image, an installer — you must ship the LGPL text, say you used it, and leave the user able to swap in their own build of the library. |
+| `playwright` (Python) | `Apache-2.0` | Keep the licence and `NOTICE`; state your changes if you modify and redistribute. The Chromium binary it downloads is **not** shipped by this repo and is separately licensed: Chromium itself is `BSD-3-Clause`, and its build bundles a large third-party licence set that includes LGPL components (ffmpeg among them). If you ever redistribute the browser, read Chromium's own `LICENSE`/`about:credits`. |
+| `aiohttp` | `Apache-2.0` (vendors llhttp, `MIT`) | Attribution + `NOTICE`; state changes on modified redistribution. |
+| `requests`, `yfinance`, `google-genai`, `google-auth`, `multitasking`, `sentencepiece` (transitive) | `Apache-2.0` | Same: keep the licence and `NOTICE`, state changes. Includes an express patent grant. |
+| `@chenglou/pretext` 0.0.8 — front-end text layout, **vendored** at `dashboard/static/vendor/pretext.bundle.mjs` | `MIT` | Attribution. This is the one third-party file actually redistributed by this repo, so its licence text ships alongside it in `vendor/pretext.LICENSE`, with provenance and a SHA-256 in `vendor/README.md`. |
+| Inter / JetBrains Mono | `OFL-1.1` | Nothing — **no webfont is fetched or shipped.** These names lead the CSS font stacks in `dashboard/static/style.css` so they are used if you happen to have them installed; otherwise it falls back to the platform UI and monospace faces. If you later self-host and modify them, the modified fonts stay OFL and may not be sold on their own. |
+| NumPy, pandas, SciPy, pytz, pytest, httpx, lxml, beautifulsoup4, curl_cffi, peewee, websockets, greenlet, pyee, pydantic, protobuf, platformdirs and the rest of the transitive tree | `BSD-3-Clause` / `MIT` (NumPy's wheel also bundles `0BSD`, `Zlib`, `CC0-1.0` material) | Attribution only — keep the copyright notices in anything you redistribute. |
+
+### If you build and redistribute a binary
+
+None of this applies to running from source. It applies the moment you hand someone a *combined*
+artifact — a PyInstaller executable, a container image, an installer — with the libraries inside.
+
+**`python-telegram-bot` is the only copyleft component in the stack** (`LGPL-3.0-only`). Importing
+it into your MIT-licensed process does not make your code LGPL. But shipping it inside a bundle
+means you owe the recipient the LGPL text, notice that the work uses it, and a practical way to
+replace the library with their own build. If clean redistribution matters more to you than Telegram
+alerts, the import in `engine/alerts/telegram.py` is optional and the feature goes inert without it.
+
+**Playwright's browser is not shipped by this repo and should not be bundled casually.** The Python
+package is Apache-2.0, but the browser it downloads on first use is a separate matter: on x64 it
+fetches Google's **Chrome for Testing**, which is Google-branded and bundles the Widevine CDM — not
+open source, and not redistributable without a separate agreement with Google. Only linux-arm64 gets
+Playwright's own plain Chromium (`BSD-3-Clause`, with a large bundled third-party set including LGPL
+components). Whether Chrome for Testing is exempt from the consumer Chrome terms is **unverified**.
+
+**On Linux, NumPy/SciPy wheels bundle OpenBLAS**, which pulls in `libgfortran`
+(`GPL-3.0-or-later` **WITH** `GCC-exception-3.1` — the exception is precisely what keeps it from
+reaching your code) and `libquadmath` (`LGPL-2.1`). Notice obligations only.
+
+**No AGPL or MPL component was found in this dependency set** as audited, and the only GPL-family
+code is the `libgfortran` runtime noted above, which carries the GCC runtime-library exception. That
+is worth stating explicitly because this project *is* a network service: `dashboard/server.py` serves
+an aiohttp HTTP + WebSocket dashboard on port 8765. If any dependency were AGPL, exposing that port
+to other users would oblige you to offer them the complete corresponding source. None is, so serving
+the dashboard carries no source-disclosure obligation. Re-check if you add dependencies.
+
+**Apache-2.0 is not just attribution.** It also requires you to carry any `NOTICE` file and to mark
+files you changed, and it terminates your patent grant if you sue a contributor over patents in the
+work. In practice: keep the licence files that `pip` installs.
+
+### Data sources and broker terms — read this one
+
+**These are stricter than any software licence here, and they bind you even when you only run from
+source.**
+`yfinance` is Apache-2.0 code, but it reads Yahoo Finance's undocumented endpoints, and yfinance's
+own README states plainly that it is not affiliated with or endorsed by Yahoo, that it is intended
+for research and education, and that "the Yahoo! finance API is intended for personal use only" —
+Yahoo's terms do not grant you the right to redistribute the data you pull. CBOE data comes from
+`cdn.cboe.com` under CBOE's own terms. `engine/data/news_feed.py` and `social_feed.py` read RSS and
+undocumented JSON endpoints from Google News, StockTwits, CNN, finviz, SEC EDGAR, apewisdom and a
+dozen news publishers; the headlines are copyrighted by their publishers and each endpoint has its
+own acceptable-use policy. The Google Gemini calls run under Google's API terms and the Gemini
+prohibited-use policy; the Telegram calls run under Telegram's Bot API terms. And
+`engine/data/ig_feed.py` drives a headless Chromium through an IG Markets login to lift a session
+token — automating a broker account through its web UI rather than its documented API is very
+plausibly a breach of that broker's terms, and is the one item here most likely to get an account
+closed. Read IG's agreement before pointing this at any account, demo included.
+
+Nothing here is legal advice.

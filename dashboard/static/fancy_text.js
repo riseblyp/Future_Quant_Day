@@ -23,7 +23,10 @@ async function ensurePretext() {
   if (pretextLoadPromise) return pretextLoadPromise;
   pretextLoadPromise = (async () => {
     try {
-      const mod = await import("https://esm.sh/@chenglou/pretext");
+      // Vendored locally on purpose — see vendor/README.md. The dashboard must
+      // run air-gapped, and this page shows live position/PnL state, so it does
+      // not execute JavaScript pulled from a CDN at load time.
+      const mod = await import("./vendor/pretext.bundle.mjs");
       const ok = mod
         && typeof mod.prepareWithSegments === "function"
         && typeof mod.layoutNextLineRange === "function"

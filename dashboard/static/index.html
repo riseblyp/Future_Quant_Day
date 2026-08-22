@@ -4,9 +4,10 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>PRO Quant v3.2 · Live</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <!-- No webfont fetch on purpose: this dashboard must run air-gapped and must not
+       phone out to a CDN. Inter / JetBrains Mono stay first in the CSS stacks in
+       style.css, so they are used when installed locally; otherwise it falls back
+       to the platform UI and monospace faces. -->
   <link rel="stylesheet" href="/static/style.css" />
 </head>
 <body data-mode="–">
