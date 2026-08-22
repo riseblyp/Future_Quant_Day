@@ -30,6 +30,17 @@ never touches a position.
 
 ---
 
+## The dashboard
+
+![dashboard](docs/screenshot.png)
+
+*The dashboard server rendering **synthetic sample data**. Every price, position, PnL
+figure, headline, trade and log line in this screenshot was invented purely to
+illustrate the layout — it is **not** real trading activity, real market data, or any
+record of live performance.*
+
+---
+
 ## Table of contents
 
 - [What it does](#what-it-does)
