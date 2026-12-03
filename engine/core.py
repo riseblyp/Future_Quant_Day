@@ -13,7 +13,7 @@ import logging
 import os
 import time as time_module
 from datetime import datetime, time, timedelta
-from typing import Dict, Optional
+from typing import Dict, List, Optional
 
 import numpy as np
 import pandas as pd
