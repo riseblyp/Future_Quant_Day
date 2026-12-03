@@ -16,7 +16,15 @@ import warnings
 from datetime import datetime, time
 
 warnings.filterwarnings("ignore")
-logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s", datefmt="%H:%M:%S")
+
+# Observability: 구조화 JSON 로그(비밀값/PII 마스킹 + trace_id 상관) + OpenTelemetry 트레이싱.
+# LOG_FORMAT=text 로 사람용 콘솔 포맷, OTEL_TRACES_EXPORTER=none 으로 트레이싱 끔.
+from engine.observability import configure_logging, configure_tracing, register_env_secrets
+
+configure_logging()
+import engine.config  # noqa: E402,F401  (.env 로드)
+register_env_secrets()   # .env 에서 방금 로드된 비밀값도 마스킹 대상에 등록
+configure_tracing()
 logger = logging.getLogger("Main")
 
 # 로그 소음 억제: 텔레그램 명령 리스너의 getUpdates 롱폴링이 30초마다 httpx INFO
@@ -114,6 +122,12 @@ async def main():
     engine.telegram = telegram
     engine.dash_state = dash_state
     engine.bus = bus
+    # Human-in-the-loop: 진입 승인 요청을 텔레그램(버튼 + /approve·/reject)으로 보낸다.
+    # 응답은 아래 poll_commands → engine.handle_command 로 들어와 게이트를 푼다.
+    engine.approval.notifier = telegram.send_approval_request
+    logger.info("HITL approval gate: required=%s timeout=%.0fs channel=%s",
+                engine.approval.enabled, engine.approval.timeout_sec,
+                "telegram" if telegram.bot else "none(entries will be rejected)")
 
     ai_tag = "AI-First" if engine.ai.available else "Rules-Only"
     await telegram.send_startup(list(ASSETS.keys()), ai_tag, "5-Mode Dynamic")

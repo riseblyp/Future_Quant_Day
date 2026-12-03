@@ -13,6 +13,9 @@ import logging
 from datetime import datetime, timezone, timedelta
 from typing import Optional
 
+from engine.ai import tools as ai_tools
+from engine.ai.routing import AITask
+from engine.ai.tools import ToolSession
 from engine.memory.store import (
     get_session_trades, save_daily_summary, load_daily_summaries,
     save_weekly_summary, load_weekly_summaries, save_monthly_summary,
@@ -80,7 +83,7 @@ Grading rules (IMPORTANT — do NOT default to A for zero trades):
   - Grade A only when trades captured real moves with proper risk OR when the market
     was genuinely directionless (confirmed by shadow showing mostly CORRECT_WAIT).
 
-JSON:
+Submit the record by calling `submit_daily_memory_summary`. Field guide:
 {{
   "summary": "200 char max daily summary (Korean). Include: key events, market reaction, correlation changes, P&L.",
   "tags": ["tag1", "tag2", "tag3"],
@@ -103,7 +106,8 @@ JSON:
             "attention_update": load_attention(),
             "macro_update": macro, "lessons": "N/A", "self_grade": "N/A",
             "patterns_discovered": [],
-        }, max_tokens=2000)
+        }, max_tokens=2000, task=AITask.MEMORY_COMPRESSION,
+            tools=ToolSession(submit=ai_tools.SUBMIT_DAILY_MEMORY_SUMMARY, max_turns=3))
 
         # Save L1 — machine_grade도 함께 저장
         today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
@@ -174,7 +178,7 @@ Focus on: dominant theme, correlation regime evolution, best/worst patterns.
 
 [current narrative] {load_narrative()[:100]}
 
-JSON:
+Submit the record by calling `submit_weekly_memory_summary`. Field guide:
 {{
   "summary": "150 char max weekly summary (Korean). Theme, performance, key shifts.",
   "tags": ["weekly", "tag1", "tag2"],
@@ -186,7 +190,8 @@ JSON:
         result = await self.ai._call(prompt, {
             "summary": "weekly compression failed",
             "tags": ["weekly"], "correlation_trend": "", "best_pattern": "", "worst_pattern": "",
-        }, max_tokens=1500)
+        }, max_tokens=1500, task=AITask.MEMORY_COMPRESSION,
+            tools=ToolSession(submit=ai_tools.SUBMIT_WEEKLY_MEMORY_SUMMARY, max_turns=3))
 
         week_str = datetime.now(timezone.utc).strftime("%Y-W%W")
         save_weekly_summary(week_str, {
@@ -221,7 +226,7 @@ Extract durable lessons that will be useful months from now.
 [weekly summaries]
 {weekly_str}
 
-JSON:
+Submit the record by calling `submit_monthly_memory_summary`. Field guide:
 {{
   "summary": "100 char max monthly summary (Korean)",
   "tags": ["monthly", "tag1"],
@@ -233,7 +238,8 @@ JSON:
         result = await self.ai._call(prompt, {
             "summary": "monthly compression failed",
             "tags": ["monthly"], "durable_lessons": [], "patterns_to_keep": [], "patterns_to_discard": [],
-        }, max_tokens=1500)
+        }, max_tokens=1500, task=AITask.MEMORY_COMPRESSION,
+            tools=ToolSession(submit=ai_tools.SUBMIT_MONTHLY_MEMORY_SUMMARY, max_turns=3))
 
         month_str = datetime.now(timezone.utc).strftime("%Y-%m")
         save_monthly_summary({

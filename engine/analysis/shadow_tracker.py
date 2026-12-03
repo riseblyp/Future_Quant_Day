@@ -33,6 +33,8 @@ from collections import Counter, deque
 from dataclasses import dataclass, asdict, field
 from typing import Dict, List, Optional
 
+from engine.observability import current_trace_id, log_event
+
 try:
     from zoneinfo import ZoneInfo
     _ET_TZ = ZoneInfo("America/New_York")
@@ -96,6 +98,7 @@ class PendingVerdict:
     confidence: float    # float로 통일 (AI가 68.3, 74.8 등 출력)
     tier: int            # 1 or 2
     reason: str          # 짧은 요약 (로그·디버그용)
+    trace_id: str = ""   # 이 판단을 낳은 trace (intent → outcome 추적용)
 
 
 @dataclass
@@ -110,6 +113,7 @@ class ResolvedVerdict:
     tier: int
     verdict_type: str    # CORRECT_WAIT / MISSED_LONG / ... etc
     reason: str
+    trace_id: str = ""   # 판단 시점의 trace id — 로그/트레이스의 의도와 결과를 연결
 
 
 class ShadowTracker:
@@ -177,6 +181,7 @@ class ShadowTracker:
                 price_at_call=float(price), action=action,
                 confidence=round(conf_f, 2), tier=int(tier),
                 reason=(reason or "")[:80],
+                trace_id=current_trace_id(),
             ))
 
     def resolve_due(self):
@@ -205,8 +210,12 @@ class ShadowTracker:
                     move_pct=round(move_pct, 3),
                     action=p.action, confidence=p.confidence, tier=p.tier,
                     verdict_type=vtype, reason=p.reason,
+                    trace_id=p.trace_id,
                 )
                 self._append_resolved(r)
+                log_event(logger, "decision_outcome", symbol=p.symbol, action=p.action,
+                          confidence=p.confidence, tier=p.tier, verdict=vtype,
+                          move_pct=round(move_pct, 3), decision_trace_id=p.trace_id)
                 resolved_count += 1
             self._pending = still_pending
         if resolved_count:

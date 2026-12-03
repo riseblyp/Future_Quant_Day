@@ -47,6 +47,10 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Dict, List, Optional
 
+from engine.ai import tools as ai_tools
+from engine.ai.routing import AITask
+from engine.ai.tools import ToolSession
+
 logger = logging.getLogger("DailyPlan")
 
 
@@ -349,27 +353,14 @@ Build a plan for MNQ and CL. For each asset:
 Scenarios should be CONCRETE and EXECUTABLE. No vague "wait for opportunity" — specify levels.
 Triggers should be reachable from current price in today's expected range, not moonshots.
 
-JSON:
-{{
-  "date": "{date_str}",
-  "assets": {{
-    "MNQ": {{
-      "bias": "LONG/SHORT/NEUTRAL",
-      "bias_reason": "Korean 1 sentence",
-      "key_levels": {{"support": 0, "resistance": 0, "day_high_yesterday": 0, "vwap_reference": 0}},
-      "scenarios": [
-        {{"id":"S1","trigger":"Korean","direction":"LONG/SHORT","target":0,"invalidation":0,"priority":"primary"}}
-      ],
-      "avoid_conditions": ["Korean"],
-      "max_trades_today": 3
-    }},
-    "CL": {{ ... same structure ... }}
-  }}
-}}"""
+Submit the plan by calling `submit_daily_plan` with date "{date_str}" and one entry in
+`assets` per asset (symbol "MNQ", symbol "CL"). Text fields (bias_reason, trigger,
+avoid_conditions) in Korean; every level, target and invalidation as a number."""
 
     result = await ai_client._call(prompt, {
         "date": date_str, "assets": {}, "error": "timeout",
-    }, max_tokens=2000)
+    }, max_tokens=2000, task=AITask.DAILY_PLAN,
+        tools=ToolSession(submit=ai_tools.SUBMIT_DAILY_PLAN, max_turns=3))
     result["created_at"] = datetime.now(timezone.utc).isoformat()
 
     # Phase 4.2: invalidation sanity 검증.
@@ -461,10 +452,9 @@ Do NOT mark a scenario dead just because:
 When in doubt, leave it alive. The system is stricter than you; if the thesis still holds,
 keep it. Output empty dead_scenario_ids list unless you are certain.
 
-Do NOT rewrite the plan. Just report status.
-
-JSON: {{"still_valid":true/false,"dead_scenario_ids":["S1"],"notes":"Korean 1-2 sentences"}}"""
+Do NOT rewrite the plan. Just report status by calling `submit_plan_review`."""
 
     return await ai_client._call(prompt, {
         "still_valid": True, "dead_scenario_ids": [], "notes": "timeout",
-    }, max_tokens=600)
+    }, max_tokens=600, task=AITask.PLAN_REVIEW,
+        tools=ToolSession(submit=ai_tools.SUBMIT_PLAN_REVIEW, max_turns=3))

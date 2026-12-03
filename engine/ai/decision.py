@@ -13,6 +13,7 @@ Daily: 일일 복기 (~5000 tok)
 import asyncio
 import json
 import logging
+import os
 import re
 import time
 from collections import deque
@@ -21,6 +22,11 @@ from typing import Optional
 
 import pandas as pd
 import pytz
+
+from engine.ai import tools as ai_tools
+from engine.ai.routing import AITask, ModelRouter
+from engine.ai.tools import ToolContext, ToolLoopError, ToolSession
+from engine.observability import log_event, redact, set_attributes, span
 
 logger = logging.getLogger("AI")
 
@@ -68,8 +74,13 @@ class TieredAI:
 
     def __init__(self, api_key: str):
         self.client = None
-        self.model = self.MODELS[0]  # primary
-        self._fallback_model = self.MODELS[1]  # fallback
+        # 작업별 모델 라우팅(engine/ai/routing.py). model/_fallback_model 은 task 를
+        # 지정하지 않은 호출의 기본 체인(fast → deep)으로 유지.
+        self.router = ModelRouter(
+            fast_model=os.getenv("AI_MODEL_FAST") or self.MODELS[0],
+            deep_model=os.getenv("AI_MODEL_DEEP") or self.MODELS[1])
+        self.model = self.router.fast_model  # primary
+        self._fallback_model = self.router.deep_model  # fallback
         self._types = None
         # cached: implicit context caching으로 prefix가 hit한 input 토큰 합계.
         # primary/fallback 각자의 캐시에서 누적됨 (모델 구분 없이 합산 모니터링).
@@ -98,6 +109,8 @@ class TieredAI:
             self.client = genai.Client(api_key=api_key)
             self._types = types
             logger.info("TieredAI: primary=%s fallback=%s", self.model, self._fallback_model)
+            log_event(logger, "ai_routing_table", routes={
+                task: info["models"] for task, info in self.router.describe().items()})
         except ImportError:
             logger.warning("google-genai not installed")
 
@@ -408,10 +421,18 @@ Quick: any opportunity? If in position, exit? escalate=true if you want more dat
 If LONG/SHORT worth entering: conf 60-92 (primary plan match + signals = higher).
 Output conf as FLOAT, varied across decimal positions — DO NOT keep ending at .4 or .8.
 Pick the value that genuinely reflects this signal's strength, not a familiar template.
-JSON: {{"action":"WAIT"/"LONG"/"SHORT"/"EXIT","confidence":0.0-100.0,"reason":"Korean 15 words","escalate":true/false}}"""
+If the summary above is not enough, look it up with `get_recent_candles` or
+`get_position_state` (at most once each). Finish by calling `submit_scan_decision`."""
 
+        session = ToolSession(
+            submit=ai_tools.SUBMIT_SCAN_DECISION,
+            read_tools=(ai_tools.GET_RECENT_CANDLES, ai_tools.GET_POSITION_STATE),
+            context=ToolContext(symbol=sym, df_1m=df_1m, df_5m=df_5m,
+                                news_ctx=news_ctx, position=pos),
+            max_turns=3)
         return await self._call(prompt, {"action": "WAIT", "confidence": 0, "reason": "timeout", "escalate": False},
-                                temperature=0.3, system_instruction=self.SYSTEM_ROLE)
+                                temperature=0.3, system_instruction=self.SYSTEM_ROLE,
+                                task=AITask.TIER1_SCAN, tools=session)
 
     # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
     # TIER 2: ELEVATED ANALYSIS (~2000 tokens)
@@ -477,13 +498,22 @@ CRITICAL CHECK:
 If you see a setup worth entering, output LONG/SHORT with conf 60-92.
 Output confidence as FLOAT, varied across decimal positions — DO NOT keep ending at .4 or .8.
 The value should genuinely reflect this signal's strength, not a familiar template.
-JSON: {{"action":"LONG"/"SHORT"/"EXIT"/"WAIT","confidence":0.0-100.0,"reason":"Korean 1-2 sentences","tp_r":1.0-2.5,"invalidation":"when this idea dies (Korean)"}}"""
+You may look up more data first (`get_recent_candles`, `get_news_headlines`,
+`get_position_state`, `recall_similar_events`, `recall_validated_patterns`) — only what
+you actually need. Finish by calling `submit_trade_decision` (tp_r 1.0-2.5)."""
 
+        session = ToolSession(
+            submit=ai_tools.SUBMIT_TRADE_DECISION,
+            read_tools=ai_tools.MARKET_READ_TOOLS,
+            context=ToolContext(symbol=sym, df_1m=df_1m, df_5m=df_5m,
+                                news_ctx=news_ctx, position=pos))
         result = await self._call(prompt,
                                   {"action": "WAIT", "confidence": 0, "reason": "timeout",
                                    "tp_r": 1.2, "invalidation": ""},
+                                  max_tokens=500,
                                   temperature=0.3,
-                                  system_instruction=self.SYSTEM_ROLE)
+                                  system_instruction=self.SYSTEM_ROLE,
+                                  task=AITask.TIER2_ANALYSIS, tools=session)
         # Float 유지 (integer clamp하면 66.7→66, 군집 재현됨)
         try:
             result["confidence"] = max(0.0, min(100.0, float(result.get("confidence", 0))))
@@ -513,9 +543,12 @@ news:{news_str}
 {session}
 
 Profitable position. Hold for more or exit now? Consider momentum, wick quality, news risk.
-JSON: {{"action":"HOLD"/"EXIT","reason":"Korean 1 sentence"}}"""
+Answer by calling `submit_exit_decision`."""
 
-        return await self._call(prompt, {"action": "HOLD", "reason": "timeout"})
+        return await self._call(prompt, {"action": "HOLD", "reason": "timeout"},
+                                task=AITask.EXIT_CHECK,
+                                tools=ToolSession(submit=ai_tools.SUBMIT_EXIT_DECISION,
+                                                  max_turns=2))
 
     # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
     # HOURLY NARRATIVE CHECK (~1500 tokens)
@@ -534,11 +567,21 @@ JSON: {{"action":"HOLD"/"EXIT","reason":"Korean 1 sentence"}}"""
             "Classify each financial news headline's sentiment for US equity index (NQ/Nasdaq).\n"
             "Use context: 'lower inflation'/'rate cut' = BULLISH, 'rate hike'/'rout'/'selloff' = BEARISH.\n"
             f"{numbered}\n\n"
-            f'JSON only: {{"sentiments": [...]}} — exactly {n} items, same order, '
-            'each one of BULLISH/BEARISH/NEUTRAL.'
+            f"Answer by calling `submit_news_sentiments` with exactly {n} items, same order, "
+            "each one of BULLISH/BEARISH/NEUTRAL."
         )
         fb = {"sentiments": ["NEUTRAL"] * n}
-        res = await self._call(prompt, fb, max_tokens=200)
+
+        def _count_matches(parsed) -> Optional[str]:
+            got = len(parsed.sentiments)
+            return None if got == n else (
+                f"`sentiments` has {got} items but there are {n} headlines; "
+                f"return exactly {n} labels in input order.")
+
+        res = await self._call(prompt, fb, max_tokens=200,
+                               task=AITask.NEWS_CLASSIFICATION,
+                               tools=ToolSession(submit=ai_tools.SUBMIT_NEWS_SENTIMENTS,
+                                                 extra_check=_count_matches, max_turns=3))
         out = res.get("sentiments") or []
         norm = []
         for i in range(n):
@@ -580,12 +623,15 @@ Tasks:
    Only include topics that actually affected or could affect NQ/CL.
    This list will be shown to you next cycle so you can judge if new headlines are truly NEW or just repeats.
 
-JSON: {{"narrative":"Korean 2 sentences","attention":"Korean comma-separated","topics":"slash-separated topic list","changed":true/false}}"""
+Answer by calling `submit_narrative_update`."""
 
         return await self._call(prompt,
                                 {"narrative": current_narrative, "attention": current_attention,
                                  "topics": current_topics, "changed": False},
-                                max_tokens=800)
+                                max_tokens=800,
+                                task=AITask.NARRATIVE,
+                                tools=ToolSession(submit=ai_tools.SUBMIT_NARRATIVE_UPDATE,
+                                                  max_turns=3))
 
     # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
     # DAILY REVIEW (~5000 tokens)
@@ -614,19 +660,15 @@ JSON: {{"narrative":"Korean 2 sentences","attention":"Korean comma-separated","t
 [news today] {news_summary}
 [current narrative] {narrative[:200]}
 
-Write a compact journal entry.
-JSON:
-{{
-  "narrative": "Updated market narrative for tomorrow (Korean, 2-3 sentences)",
-  "attention": "Top 3-5 things to watch tomorrow (Korean, comma-separated)",
-  "lessons": "What patterns worked/failed today, be specific (Korean, 2-3 sentences)",
-  "self_review": "Grade each trade decision A/B/C/F with brief reason (Korean)"
-}}"""
+Write a compact journal entry and submit it by calling `submit_daily_review`."""
 
         return await self._call(prompt,
                                 {"narrative": narrative, "attention": "default",
                                  "lessons": "review failed", "self_review": ""},
-                                max_tokens=2000)
+                                max_tokens=2000,
+                                task=AITask.DAILY_REVIEW,
+                                tools=ToolSession(submit=ai_tools.SUBMIT_DAILY_REVIEW,
+                                                  max_turns=3))
 
     def get_usage(self) -> dict:
         """오늘의 누적 토큰 사용량."""
@@ -708,7 +750,121 @@ JSON:
     # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
     async def _call(self, prompt: str, fallback: dict, max_tokens: int = 300,
                     temperature: float = 0.1,
-                    system_instruction: Optional[str] = None) -> dict:
+                    system_instruction: Optional[str] = None,
+                    task: Optional[AITask] = None,
+                    tools: Optional[ToolSession] = None) -> dict:
+        """
+        LLM 호출 1건 = `ai.call` 스팬 1개 + 구조화 로그 `ai_call` 1줄.
+
+        task : 작업 종류 → 모델 라우팅(engine/ai/routing.py)과 관측 태그에 사용.
+        tools: ToolSession 을 주면 function calling 으로 실행(스키마 검증 + 오류 시
+               모델에 교정 안내 후 재시도). None 이면 JSON 응답 모드.
+        어떤 실패에도 예외 대신 `fallback` dict 를 반환한다(매매 루프 보호).
+        """
+        task_name = task.value if task is not None else "unspecified"
+        started = time.monotonic()
+        meta: dict = {}
+        with span("ai.call", **{"ai.task": task_name,
+                                "ai.tool_mode": tools is not None}) as sp:
+            result = await self._call_inner(
+                redact(prompt), fallback, max_tokens, temperature,
+                system_instruction, task, tools, meta)
+            outcome = "default" if result is fallback else "ok"
+            latency_ms = round((time.monotonic() - started) * 1000, 1)
+            fields = {
+                "task": task_name, "model": meta.get("model"), "outcome": outcome,
+                "fallback_model_used": meta.get("fallback_model_used", False),
+                "latency_ms": latency_ms,
+                "tool_calls": list(tools.calls) if tools is not None else [],
+                "validation_errors": tools.validation_errors if tools is not None else 0,
+                "skip_reason": meta.get("skip_reason"),
+            }
+            if isinstance(result, dict):
+                # 의도(intent) 기록 — 이후 ShadowTracker 가 같은 trace_id 로 결과를 붙인다.
+                fields["action"] = result.get("action")
+                fields["confidence"] = result.get("confidence")
+            set_attributes(sp, **{f"ai.{k}": v for k, v in fields.items()})
+            log_event(logger, "ai_call",
+                      level=logging.INFO if outcome == "ok" else logging.WARNING,
+                      **{k: v for k, v in fields.items() if v is not None})
+            return result
+
+    def _model_plan(self, task: Optional[AITask]) -> list:
+        """이 호출에 시도할 모델 순서. task 가 있으면 라우팅 표를 따른다."""
+        router = getattr(self, "router", None)
+        if task is not None and router is not None:
+            return router.plan_for(task)
+        return [self.model, self._fallback_model]
+
+    def _add_usage(self, response, prompt: str, text: str) -> None:
+        usage = getattr(response, "usage_metadata", None)
+        if usage:
+            self._token_usage["input"] += getattr(usage, "prompt_token_count", 0) or 0
+            self._token_usage["output"] += getattr(usage, "candidates_token_count", 0) or 0
+            cached = getattr(usage, "cached_content_token_count", 0) or 0
+            self._token_usage["cached"] += int(cached)
+        else:
+            self._token_usage["input"] += len(prompt) // 4
+            self._token_usage["output"] += len(text) // 4
+
+    async def _tool_exchange(self, model: str, prompt: str, cfg_kwargs: dict,
+                             session: ToolSession) -> dict:
+        """
+        Function-calling 루프. 모델이 submit 도구를 유효한 인자로 호출할 때까지:
+          모델 응답 → 도구 호출 검증/실행 → 결과(또는 교정 안내)를 function response 로 회신.
+        마지막 턴에는 submit 도구만 허용해 종료를 강제한다.
+        유효한 제출이 끝내 없으면 ToolLoopError (→ 호출부에서 다음 모델/기본값 처리).
+        """
+        types = self._types
+        session.reset()
+        declarations = [types.FunctionDeclaration(**d) for d in session.declarations()]
+        contents = [types.Content(role="user", parts=[types.Part.from_text(text=prompt)])]
+
+        for turn in range(session.max_turns):
+            final_turn = turn >= session.max_turns - 1
+            config = types.GenerateContentConfig(
+                **cfg_kwargs,
+                tools=[types.Tool(function_declarations=declarations)],
+                tool_config=types.ToolConfig(
+                    function_calling_config=types.FunctionCallingConfig(
+                        mode="ANY",
+                        allowed_function_names=session.allowed_names(final_turn))),
+                automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
+            )
+            if turn > 0:
+                self._record_request()   # 추가 왕복도 RPM/RPD 계측
+            response = await asyncio.wait_for(
+                self.client.aio.models.generate_content(
+                    model=model, contents=contents, config=config),
+                timeout=60.0)
+            self._add_usage(response, prompt if turn == 0 else "", "")
+
+            calls = list(getattr(response, "function_calls", None) or [])
+            candidates = getattr(response, "candidates", None) or []
+            model_content = candidates[0].content if candidates else None
+            if model_content is not None:
+                contents.append(model_content)
+            if not calls:
+                contents.append(types.Content(role="user", parts=[types.Part.from_text(
+                    text=f"You must answer by calling the `{session.submit.name}` tool.")]))
+                continue
+
+            replies = []
+            for fc in calls:
+                outcome = session.dispatch(fc.name, dict(fc.args or {}))
+                if outcome.final:
+                    return outcome.payload
+                replies.append(types.Part.from_function_response(
+                    name=fc.name, response=outcome.payload))
+            contents.append(types.Content(role="user", parts=replies))
+
+        raise ToolLoopError(
+            f"no valid `{session.submit.name}` call within {session.max_turns} turns")
+
+    async def _call_inner(self, prompt: str, fallback: dict, max_tokens: int,
+                          temperature: float, system_instruction: Optional[str],
+                          task: Optional[AITask], tools: Optional[ToolSession],
+                          meta: dict) -> dict:
         # max_tokens: 기본 300은 Tier 1/2 entry 판단용. daily/weekly/monthly 리뷰는
         # 다중 필드 JSON(narrative + lessons + patterns + macro_update 등)이라
         # 300 토큰으로 잘려서 JSON parse 실패 → "compression failed" 반복 버그.
@@ -720,19 +876,23 @@ JSON:
         # 캐시를 가지므로 fallback 시에도 (TTL 내) cache hit 가능. cached input은
         # 정가의 약 25% 비용 → 호출당 SYSTEM_ROLE 부분만큼 절감.
         cfg_kwargs = {
-            "response_mime_type": "application/json",
             "temperature": temperature,
             "max_output_tokens": max_tokens,
         }
         if system_instruction:
             cfg_kwargs["system_instruction"] = system_instruction
-        config = self._types.GenerateContentConfig(**cfg_kwargs)
+        if tools is None:
+            # JSON 응답 모드(도구 미사용 호출). 도구 모드에선 response_mime_type 을
+            # 함께 쓸 수 없으므로 _tool_exchange 가 cfg_kwargs 로 config 를 따로 만든다.
+            config = self._types.GenerateContentConfig(
+                response_mime_type="application/json", **cfg_kwargs)
 
         # 레이트리밋 쿨다운: 직전 429로 쿨다운 중이면 API를 때리지 않고 즉시 fallback.
         # (같은 키/프로젝트 쿼터를 공유하므로 두 모델 다 막힌 상태. 호출해봤자 쿼터만
         #  더 갉아먹고 일당 리셋을 늦출 뿐.)
         if time.monotonic() < self._rate_limited_until:
             self._token_usage["rate_limited"] += 1
+            meta["skip_reason"] = "rate_limit_cooldown"
             return fallback
 
         # 선제 스로틀: 로컬 계측이 한도×safety 도달 시 429 나기 전에 스킵.
@@ -745,6 +905,7 @@ JSON:
                 "AI 선제 스로틀: rpm=%d/%d rpd=%d/%d (한도 %.0f%% 도달) → 호출 스킵",
                 cur_rpm, self._rpm_limit, self._rpd_count, self._rpd_limit,
                 self._THROTTLE_SAFETY * 100)
+            meta["skip_reason"] = "preemptive_throttle"
             return fallback
 
         # Try primary model first.
@@ -752,42 +913,41 @@ JSON:
         # 내부 timeout이 명시적이지 않아 네트워크 outage 시 무한 hang 가능 (05-01
         # 02:39 인시던트). 60s면 정상 응답엔 여유, outage 시 빠르게 raise.
         # primary → (capacity면 동일모델 1회 재시도) → fallback.
-        plan = [self.model, self._fallback_model]
+        plan = self._model_plan(task)
         idx = 0
         capacity_retried = False
         while idx < len(plan):
             model = plan[idx]
             is_last = (idx >= len(plan) - 1)
+            next_model = plan[idx + 1] if not is_last else None
             try:
                 self._record_request()   # 실제 송신 요청 계측
-                response = await asyncio.wait_for(
-                    self.client.aio.models.generate_content(
-                        model=model, contents=prompt, config=config,
-                    ),
-                    timeout=60.0,
-                )
-                text = response.text.strip().replace("```json", "").replace("```", "").strip()
-                result = json.loads(text)
+                if tools is not None:
+                    # Function calling: 스키마 검증 + 교정 재시도 루프(usage 는 내부 계측).
+                    result = await self._tool_exchange(model, prompt, cfg_kwargs, tools)
+                else:
+                    response = await asyncio.wait_for(
+                        self.client.aio.models.generate_content(
+                            model=model, contents=prompt, config=config,
+                        ),
+                        timeout=60.0,
+                    )
+                    text = response.text.strip().replace("```json", "").replace("```", "").strip()
+                    result = json.loads(text)
+                    self._add_usage(response, prompt, text)
 
                 # Track usage
                 self._token_usage["calls"] += 1
                 if idx >= 1:
                     self._token_usage["fallback_calls"] += 1
-                usage = getattr(response, "usage_metadata", None)
-                if usage:
-                    self._token_usage["input"] += getattr(usage, "prompt_token_count", 0)
-                    self._token_usage["output"] += getattr(usage, "candidates_token_count", 0)
-                    cached = getattr(usage, "cached_content_token_count", 0) or 0
-                    self._token_usage["cached"] += int(cached)
-                else:
-                    self._token_usage["input"] += len(prompt) // 4
-                    self._token_usage["output"] += len(text) // 4
 
                 if idx >= 1:
                     logger.info("Fallback to %s succeeded", model)
                 self._consecutive_429 = 0       # 성공 → 카운트 리셋
                 self._consecutive_failures = 0
                 self._billing_depleted = False
+                meta["model"] = model
+                meta["fallback_model_used"] = idx >= 1
                 return result
 
             except asyncio.TimeoutError:
@@ -827,10 +987,10 @@ JSON:
                             continue   # idx 유지 = 같은 모델 재시도
                         logger.warning(
                             "Primary %s 429 (quota=%s retryDelay=%ss) → fallback %s",
-                            model, quota or "?", retry, self._fallback_model)
+                            model, quota or "?", retry, next_model)
                     elif "503" in err_str or "UNAVAILABLE" in err_str:
                         logger.warning("Primary %s unavailable(503) → fallback %s",
-                                       model, self._fallback_model)
+                                       model, next_model)
                     else:
                         logger.warning("Primary %s error: %s → fallback",
                                        model, err_str[:160])

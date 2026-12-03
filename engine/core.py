@@ -33,6 +33,8 @@ from engine.analysis.prefilter import prefilter, FilterResult
 from engine.strategy.position import Position, PositionManager
 from engine.strategy.signal_engine import evaluate_exit
 from engine.ai.decision import TieredAI
+from engine.approval import ApprovalGate, ApprovalResult
+from engine.observability import log_event, traced
 from engine.memory.store import (
     load_narrative, save_narrative, load_attention, save_attention,
     load_topics, save_topics,
@@ -107,6 +109,9 @@ class TradingEngine:
         self.indicator_health = IndicatorHealthMonitor()
         _mem_root = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "memory_store")
         self.shadow = ShadowTracker(memory_root=_mem_root)
+        # Human-in-the-loop: 모든 진입은 open 직전에 사람 승인을 거친다(fail-closed).
+        # notifier 는 run.py 가 텔레그램을 붙일 때 주입. 없으면 승인 불가 → 진입 거부.
+        self.approval = ApprovalGate(audit_path=os.path.join(_mem_root, "approvals.jsonl"))
         _trade_hist = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "trade_history.json")
         self.bias_guard = BiasGuard(trade_history_path=_trade_hist)
         # 5분봉 8연속 알림 (AI 파이프라인과 완전 분리)
@@ -570,6 +575,22 @@ class TradingEngine:
                 return sym
         return None
 
+    def _approval_gate(self) -> ApprovalGate:
+        gate = getattr(self, "approval", None)
+        if gate is None:
+            gate = self.approval = ApprovalGate()
+        return gate
+
+    async def _approve_entry(self, asset: AssetSpec, side: str, price: float,
+                             soft_sl: float, hard_sl: float, tp_r: float,
+                             confidence: float, reason: str,
+                             source: str) -> ApprovalResult:
+        """진입 직전 사람 승인(HITL). 승인 없이는 어떤 경로로도 포지션을 열지 않는다."""
+        return await self._approval_gate().request(
+            symbol=asset.symbol, side=side, price=price, soft_sl=soft_sl,
+            hard_sl=hard_sl, tp_r=tp_r, confidence=confidence, reason=reason,
+            source=source)
+
     def handle_command(self, text: str) -> Optional[str]:
         """텔레그램 수신 텍스트 → 응답 문자열(없으면 None). 동기 함수."""
         if not text:
@@ -579,12 +600,18 @@ class TradingEngine:
         parts = low.split()
         head = parts[0] if parts else ""
 
+        # 진입 승인/거부 (/approve <id>, /reject <id>, /pending)
+        approval_reply = self._approval_gate().handle_command(raw)
+        if approval_reply is not None:
+            return approval_reply
+
         # 도움말
         if head in ("help", "도움말", "도움", "?", "start"):
             return (
                 "<b>명령어</b>\n"
                 "/status · /현황 — 3자산 전체 현재 상황\n"
                 "/status MNQ · /나스닥 · /원유 · /금 — 특정 자산\n"
+                "/approve &lt;id&gt; · /reject &lt;id&gt; · /pending — 진입 승인\n"
                 "/help — 이 도움말"
             )
         # 전체 상황
@@ -744,6 +771,8 @@ class TradingEngine:
         finally:
             self._news_reclassify_inflight = False
 
+    @traced("engine.analyze",
+            attributes=lambda self, asset: {"asset.symbol": asset.symbol})
     async def analyze(self, asset: AssetSpec) -> Optional[dict]:
         try:
             ms = self.calendar.get_market_state()
@@ -1162,26 +1191,36 @@ class TradingEngine:
                     f_sl = max(asset.min_sl_ticks * asset.tick_size,
                                min(atr_sl, asset.max_sl_ticks * vm * sm * asset.tick_size))
                     h_sl = max(f_sl * 1.35, f_sl + asset.tick_size * 10)
-                    self.positions.open_position(
-                        asset, pos, bias, cur_price, f_sl, h_sl,
-                        self._FALLBACK_TP_R * regime.tp_multiplier, ms.now_et,
-                        f"FALLBACK_{bias}")
-                    action = f"FALLBACK_{bias}"
-                    reason = (f"AI다운({self.ai.consecutive_failures}회 실패) 폴백: "
-                              f"TREND ADX{fb['adx']:.0f} + {fb['basis']}")
-                    state_changed = True
-                    confidence = 0.0
-                    self._log(asset, pos, action, reason, cur_price, 0)
-                    if self.telegram is not None:
-                        icon = "📉" if bias == "SHORT" else "📈"
-                        asyncio.create_task(self.telegram.send(
-                            f"⚠️ <b>[{asset.symbol}] AI 다운 — 기계적 폴백 진입</b>\n"
-                            f"AI 레이어 다운(연속 {self.ai.consecutive_failures}회 실패) 중 "
-                            f"고확신 추세 신호 감지.\n"
-                            f"{icon} <b>{bias}</b> @ {self._fmt_px(cur_price)}\n"
-                            f"근거: TREND ADX {fb['adx']:.0f} · {fb['basis']} · GEX {fb['gex']:+.0f}\n"
-                            f"SL {self._fmt_px(f_sl)} · TP {self._FALLBACK_TP_R}R\n"
-                            f"ℹ️ 룰 기반 폴백 — AI 복구 시 정상 전환. 수동 점검 권장."))
+                    fb_reason = (f"AI다운({self.ai.consecutive_failures}회 실패) 폴백: "
+                                 f"TREND ADX{fb['adx']:.0f} + {fb['basis']}")
+                    # HITL: 기계적 폴백 진입도 사람 승인 없이는 열지 않는다.
+                    approval = await self._approve_entry(
+                        asset, bias, cur_price, f_sl, h_sl,
+                        self._FALLBACK_TP_R * regime.tp_multiplier, 0.0,
+                        fb_reason, "MECHANICAL_FALLBACK")
+                    if not approval.approved:
+                        logger.info("[%s] AI다운 폴백 신호(%s) 미승인: %s",
+                                    asset.symbol, bias, approval.summary)
+                    else:
+                        self.positions.open_position(
+                            asset, pos, bias, cur_price, f_sl, h_sl,
+                            self._FALLBACK_TP_R * regime.tp_multiplier, ms.now_et,
+                            f"FALLBACK_{bias}")
+                        action = f"FALLBACK_{bias}"
+                        reason = fb_reason
+                        state_changed = True
+                        confidence = 0.0
+                        self._log(asset, pos, action, reason, cur_price, 0)
+                        if self.telegram is not None:
+                            icon = "📉" if bias == "SHORT" else "📈"
+                            asyncio.create_task(self.telegram.send(
+                                f"⚠️ <b>[{asset.symbol}] AI 다운 — 기계적 폴백 진입</b>\n"
+                                f"AI 레이어 다운(연속 {self.ai.consecutive_failures}회 실패) 중 "
+                                f"고확신 추세 신호 감지.\n"
+                                f"{icon} <b>{bias}</b> @ {self._fmt_px(cur_price)}\n"
+                                f"근거: TREND ADX {fb['adx']:.0f} · {fb['basis']} · GEX {fb['gex']:+.0f}\n"
+                                f"SL {self._fmt_px(f_sl)} · TP {self._FALLBACK_TP_R}R\n"
+                                f"ℹ️ 룰 기반 폴백 — AI 복구 시 정상 전환. 수동 점검 권장."))
 
             # ── TIER 1: STANDARD SCAN ─────────────────────────────
             if not state_changed and filt.tier >= 1:
@@ -1557,15 +1596,29 @@ class TradingEngine:
                                     f_sl = min(f_sl, h_sl / 1.35)
                                 tp_r = decision.get("tp_r", 1.2) * regime.tp_multiplier
 
-                                # #8 Crash-safe: save BEFORE opening
-                                self.positions.open_position(
-                                    asset, pos, da, cur_price, f_sl, h_sl,
-                                    tp_r, ms.now_et, f"AI_{da}")
-                                action = f"TREND_{da}"
-                                reason = f"AI({dc}%): {decision.get('reason', '')}"
-                                if decision.get("invalidation"):
-                                    reason += f" [무효화: {decision['invalidation'][:40]}]"
-                                self._log(asset, pos, action, reason, cur_price, 0)
+                                # HITL: AI 결정 + 하드 리스크 한도 통과 후에도, 사람이
+                                # 승인해야만 진입. 무응답/채널 없음 = 거부(fail-closed).
+                                approval = await self._approve_entry(
+                                    asset, da, cur_price, f_sl, h_sl, tp_r, dc,
+                                    decision.get("reason", ""), "AI_TIER2")
+                                if not approval.approved:
+                                    action = "BLOCKED"
+                                    reason = f"HITL 미승인: {approval.summary}"
+                                    self._log(asset, pos, action, reason, cur_price, 0)
+                                else:
+                                    # #8 Crash-safe: save BEFORE opening
+                                    self.positions.open_position(
+                                        asset, pos, da, cur_price, f_sl, h_sl,
+                                        tp_r, ms.now_et, f"AI_{da}")
+                                    action = f"TREND_{da}"
+                                    reason = f"AI({dc}%): {decision.get('reason', '')}"
+                                    if decision.get("invalidation"):
+                                        reason += f" [무효화: {decision['invalidation'][:40]}]"
+                                    self._log(asset, pos, action, reason, cur_price, 0)
+                                    log_event(logger, "position_opened", symbol=asset.symbol,
+                                              side=da, price=cur_price, confidence=dc,
+                                              approval_id=approval.request_id,
+                                              approved_by=approval.decided_by)
 
                     elif da in ("LONG", "SHORT"):
                         action = "BLOCKED"
@@ -2707,6 +2760,16 @@ class TradingEngine:
             cur_price = q.get("price") if q else None
         if not cur_price or cur_price <= 0:
             logger.warning("Reversal entry abort %s: no price", asset.symbol)
+            return
+
+        # HITL: 리버설(룰 기반) 진입도 사람 승인 없이는 열지 않는다.
+        approval = await self._approve_entry(
+            asset, signal.direction, cur_price, signal.sl_cap_distance,
+            signal.sl_cap_distance, 1.0, 0.0,
+            f"5m reversal ({setup_tag}) tp_d={signal.tp_distance:.3f}", "REVERSAL")
+        if not approval.approved:
+            logger.info("REV %s %s 미승인: %s", asset.symbol, signal.direction,
+                        approval.summary)
             return
 
         # 포지션 오픈 (open_position 재사용 — risk_points / hard_sl는 reversal 의미로 매핑)

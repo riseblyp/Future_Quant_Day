@@ -50,6 +50,33 @@ class TelegramAlert:
                 except Exception:
                     logger.error("Telegram send failed: %s", e)
 
+    async def send_approval_request(self, request) -> bool:
+        """
+        진입 승인 요청(HITL)을 [승인]/[거부] 인라인 버튼과 함께 전송.
+        반환: 실제로 사람에게 전달됐으면 True. 봇 미설정/전송 실패면 False
+        (→ ApprovalGate 가 NO_CHANNEL 로 진입을 거부한다).
+        """
+        if not self.bot:
+            return False
+        from engine.approval import format_request_message
+        text = format_request_message(request)
+        markup = None
+        try:
+            from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+            markup = InlineKeyboardMarkup([[
+                InlineKeyboardButton("✅ 승인", callback_data=f"/approve {request.request_id}"),
+                InlineKeyboardButton("⛔ 거부", callback_data=f"/reject {request.request_id}"),
+            ]])
+        except ImportError:
+            pass   # 버튼 없이도 /approve <id> 명령으로 응답 가능
+        try:
+            await self.bot.send_message(chat_id=self.chat_id, text=text,
+                                        parse_mode="HTML", reply_markup=markup)
+            return True
+        except Exception as e:
+            logger.error("Telegram approval request failed: %s", e)
+            return False
+
     async def poll_commands(self, dispatch: Callable[[str], Optional[str]]):
         """
         롱폴링으로 사용자 명령을 수신 → dispatch(text)가 돌려준 문자열을 응답 전송.
@@ -79,6 +106,25 @@ class TelegramAlert:
                 continue
             for u in updates:
                 offset = u.update_id + 1
+                # 인라인 버튼(승인/거부) 응답 — 본인 chat 에서 온 것만 처리.
+                cq = getattr(u, "callback_query", None)
+                if cq is not None:
+                    cq_chat = getattr(getattr(cq, "message", None), "chat", None)
+                    if cq_chat is None or str(cq_chat.id) != str(self.chat_id):
+                        logger.warning("무인가 callback 무시")
+                        continue
+                    try:
+                        reply = dispatch(cq.data or "")
+                    except Exception as e:
+                        logger.warning("callback 처리 오류: %s", e)
+                        reply = f"명령 처리 오류: {e}"
+                    try:
+                        await cq.answer()
+                    except Exception:
+                        pass
+                    if reply:
+                        await self.send(reply)
+                    continue
                 msg = u.message or getattr(u, "channel_post", None)
                 if msg is None or not getattr(msg, "text", None):
                     continue
