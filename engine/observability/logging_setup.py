@@ -104,7 +104,16 @@ def configure_logging(level: Optional[str] = None, fmt: Optional[str] = None,
     level_name = (level or os.getenv("LOG_LEVEL", "INFO")).upper()
     fmt_name = (fmt or os.getenv("LOG_FORMAT", "json")).lower()
 
-    handler = logging.StreamHandler(stream or sys.stdout)
+    stream = stream or sys.stdout
+    # A console whose code page cannot encode a character (e.g. cp949 and "—")
+    # must not make the log call fail: escape what cannot be written.
+    reconfigure = getattr(stream, "reconfigure", None)
+    if callable(reconfigure):
+        try:
+            reconfigure(errors="backslashreplace")
+        except Exception:
+            pass
+    handler = logging.StreamHandler(stream)
     handler.set_name(_HANDLER_NAME)
     if fmt_name == "text":
         handler.setFormatter(_TextFormatter(

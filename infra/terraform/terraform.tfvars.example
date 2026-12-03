@@ -1,0 +1,11 @@
+# Copy to terraform.tfvars (git-ignored) and adjust. No secret belongs in this file:
+# API keys and tokens go into Secret Manager (see outputs.secrets_to_populate).
+
+project_id = "your-gcp-project-id"
+region     = "us-central1"
+zone       = "us-central1-a"
+
+# name         = "fqd"
+# machine_type = "e2-small"
+# image_tag    = "latest"
+# otlp_endpoint = "https://otel-collector.example.internal:4318"

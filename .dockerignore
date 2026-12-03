@@ -1,0 +1,35 @@
+# Secrets and local state must never enter an image layer.
+.env
+.env.*
+!.env.example
+token.txt
+*.key
+memory_store/
+position_state*.json
+trade_history*.json
+trading_indicators_history.csv
+*.jsonl
+logs/
+*.log
+
+# VCS / tooling / caches
+.git/
+.github/
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.idea/
+.vscode/
+.claude/
+
+# Not needed at run time
+infra/
+tests/
+docs/
+*.md
+*.bat
+Dockerfile
+docker-compose.yml
+.dockerignore

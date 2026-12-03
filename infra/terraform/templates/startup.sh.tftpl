@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# VM boot script (rendered by Terraform). Installs Docker, pulls the engine image,
+# reads credentials from Secret Manager into a root-only tmpfs file, runs the container.
+set -euo pipefail
+
+IMAGE="${image}"
+REGISTRY_HOST="${registry_host}"
+STATE_DIR=/var/lib/fqd
+ENV_DIR=/run/fqd
+ENV_FILE="$ENV_DIR/engine.env"
+
+if ! command -v docker >/dev/null 2>&1; then
+  apt-get update -y
+  apt-get install -y --no-install-recommends docker.io ca-certificates curl jq
+  systemctl enable --now docker
+fi
+
+metadata() {
+  curl -fsS -H "Metadata-Flavor: Google" \
+    "http://metadata.google.internal/computeMetadata/v1/$1"
+}
+
+PROJECT_ID="$(metadata project/project-id)"
+ACCESS_TOKEN="$(metadata instance/service-accounts/default/token | jq -r .access_token)"
+
+read_secret() {
+  curl -fsS -H "Authorization: Bearer $ACCESS_TOKEN" \
+    "https://secretmanager.googleapis.com/v1/projects/$PROJECT_ID/secrets/$1/versions/latest:access" \
+    | jq -r .payload.data | base64 -d
+}
+
+# Credentials live only in memory (tmpfs), readable by root.
+mkdir -p "$ENV_DIR" "$STATE_DIR/memory_store" "$STATE_DIR/logs"
+mountpoint -q "$ENV_DIR" || mount -t tmpfs -o size=1m,mode=0700 tmpfs "$ENV_DIR"
+umask 077
+: > "$ENV_FILE"
+%{ for env_name, secret_id in secret_ids ~}
+printf '%s=%s\n' "${env_name}" "$(read_secret "${secret_id}")" >> "$ENV_FILE"
+%{ endfor ~}
+cat >> "$ENV_FILE" <<'EOF'
+DASHBOARD_HOST=0.0.0.0
+DASHBOARD_PORT=8765
+LOG_FORMAT=json
+DEPLOY_ENV=gcp
+HITL_APPROVAL_REQUIRED=${hitl_approval_required}
+%{ if otlp_endpoint != "" ~}
+OTEL_TRACES_EXPORTER=otlp
+OTEL_EXPORTER_OTLP_ENDPOINT=${otlp_endpoint}
+%{ endif ~}
+EOF
+
+# Container user is uid 10001 (see Dockerfile).
+chown -R 10001:10001 "$STATE_DIR"
+
+echo "$ACCESS_TOKEN" | docker login -u oauth2accesstoken --password-stdin "https://$REGISTRY_HOST"
+docker pull "$IMAGE"
+docker rm -f fqd-engine >/dev/null 2>&1 || true
+docker run -d --name fqd-engine \
+  --restart unless-stopped \
+  --env-file "$ENV_FILE" \
+  --security-opt no-new-privileges:true \
+  --log-driver=gcplogs \
+  -p 127.0.0.1:8765:8765 \
+  -v "$STATE_DIR/memory_store:/app/memory_store" \
+  -v "$STATE_DIR/logs:/app/logs" \
+  "$IMAGE"

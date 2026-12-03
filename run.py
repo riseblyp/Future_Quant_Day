@@ -19,11 +19,11 @@ warnings.filterwarnings("ignore")
 
 # Observability: 구조화 JSON 로그(비밀값/PII 마스킹 + trace_id 상관) + OpenTelemetry 트레이싱.
 # LOG_FORMAT=text 로 사람용 콘솔 포맷, OTEL_TRACES_EXPORTER=none 으로 트레이싱 끔.
-from engine.observability import configure_logging, configure_tracing, register_env_secrets
+from engine.observability import configure_logging, configure_tracing
 
-configure_logging()
+configure_logging()      # config import 중 나오는 경고도 구조화·마스킹되도록 먼저 설정
 import engine.config  # noqa: E402,F401  (.env 로드)
-register_env_secrets()   # .env 에서 방금 로드된 비밀값도 마스킹 대상에 등록
+configure_logging()      # .env 의 LOG_FORMAT/LOG_LEVEL 반영 + 방금 로드된 비밀값 마스킹 등록
 configure_tracing()
 logger = logging.getLogger("Main")
 

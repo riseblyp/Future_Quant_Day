@@ -1,0 +1,45 @@
+# Local stack: the engine plus an OpenTelemetry Collector that receives its traces.
+#
+#   cp .env.example .env      # fill in your keys
+#   docker compose up --build
+#
+# Dashboard:  http://127.0.0.1:8765/
+# Traces:     `docker compose logs -f otel-collector`  (or point the collector's
+#             exporter in infra/otel-collector.yaml at Jaeger / Tempo / Cloud Trace)
+
+services:
+  engine:
+    build: .
+    image: future-quant-day:local
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DASHBOARD_HOST: 0.0.0.0
+      DASHBOARD_PORT: "8765"
+      LOG_FORMAT: json
+      OTEL_SERVICE_NAME: future-quant-day
+      OTEL_TRACES_EXPORTER: otlp
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      DEPLOY_ENV: compose
+    ports:
+      - "127.0.0.1:8765:8765"     # loopback only — the dashboard has no auth
+    volumes:
+      - fqd-memory:/app/memory_store
+      - fqd-logs:/app/logs
+    depends_on:
+      - otel-collector
+    security_opt:
+      - no-new-privileges:true
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.115.1
+    restart: unless-stopped
+    command: ["--config=/etc/otelcol/config.yaml"]
+    volumes:
+      - ./infra/otel-collector.yaml:/etc/otelcol/config.yaml:ro
+    expose:
+      - "4318"
+
+volumes:
+  fqd-memory:
+  fqd-logs:

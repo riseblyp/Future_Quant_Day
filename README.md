@@ -47,7 +47,11 @@ record of live performance.*
 - [Architecture](#architecture)
   - [Data fusion](#data-fusion)
   - [Tiered AI decision layer](#tiered-ai-decision-layer)
+  - [Tools: how the model acts](#tools-how-the-model-acts)
+  - [Task-based model routing](#task-based-model-routing)
   - [AI decides, code constrains](#ai-decides-code-constrains)
+  - [Human-in-the-loop approval](#human-in-the-loop-approval)
+  - [Observability](#observability)
   - [The parallel quant stack (shadow / paper only)](#the-parallel-quant-stack-shadow--paper-only)
   - [4-tier AI-compressed memory](#4-tier-ai-compressed-memory)
   - [Event bus](#event-bus)
@@ -57,7 +61,10 @@ record of live performance.*
 - [Install](#install)
 - [Configuration](#configuration)
 - [Run](#run)
+- [Docker](#docker)
+- [Infrastructure as code](#infrastructure-as-code)
 - [Tests](#tests)
+- [Continuous integration](#continuous-integration)
 - [Module layout](#module-layout)
 - [Further reading](#further-reading)
 - [What's not included](#whats-not-included)
@@ -105,6 +112,10 @@ Roughly 21k lines of Python plus a ~3k-line vanilla-JS dashboard.
                                           │        │ guard / risk caps     │    (code, not AI)
                                           │        └───────────┬───────────┘
                                           │                    ▼
+                                          │        ┌───────────────────────┐
+                                          │        │ human approval gate   │  ← fail-closed
+                                          │        └───────────┬───────────┘
+                                          │                    ▼
                                           └──────────  position manager
                                                                │
    quant stack (OU / jumps / Kalman / p(TP) / Kelly) ─► shadow + paper verdicts (no live effect)
@@ -142,7 +153,8 @@ Roughly 21k lines of Python plus a ~3k-line vanilla-JS dashboard.
 
 ### Tiered AI decision layer
 
-`engine/ai/` — `decision.py` (the cascade), `analyst.py` (prompt assembly, Gemini client).
+`engine/ai/` — `decision.py` (the cascade and the Gemini client), `tools.py` (the tools the
+model acts through), `routing.py` (which model does which job).
 
 There are no fixed entry rules. The AI makes the call. What the code controls is *how much*
 it is allowed to think, under a daily budget of roughly **1.25M input tokens**:
@@ -156,7 +168,79 @@ it is allowed to think, under a daily budget of roughly **1.25M input tokens**:
 | Daily review | 1×/day | ~5,000 tok | session post-mortem, feeds the memory compressor |
 
 A prefilter (`engine/analysis/prefilter.py`) and a dynamic scan interval keep Tier 1 from
-firing on quiet tape. Model selection and fallback are configured in `engine/config.py`.
+firing on quiet tape.
+
+### Tools: how the model acts
+
+`engine/ai/tools.py`
+
+The model does not answer by typing JSON that a prompt asked for. It uses **function
+calling**: every result is delivered through a declared tool, and it can pull extra data
+through others. `TieredAI._tool_exchange` runs the loop.
+
+| Tool | Kind | What it does |
+|---|---|---|
+| `get_recent_candles` | read | recent 1m / 5m OHLCV bars for the asset under analysis |
+| `get_news_headlines` | read | recent headlines with sentiment and age |
+| `get_position_state` | read | flat, or side / entry / stops / target |
+| `recall_similar_events` | read | long-term memory: how past events of this type played out |
+| `recall_validated_patterns` | read | long-term memory: lessons promoted by past reviews |
+| `submit_scan_decision` | submit | tier-1 result (screening only — never places a trade) |
+| `submit_trade_decision` | submit | tier-2 decision: action, confidence, target in R, invalidation |
+| `submit_exit_decision` | submit | hold / exit for a profitable position |
+| `submit_news_sentiments` | submit | one label per headline |
+| `submit_narrative_update`, `submit_daily_review` | submit | hourly narrative, end-of-day journal |
+| `submit_daily_plan`, `submit_plan_review` | submit | the plan that gates the day, and its mid-day check |
+| `submit_daily_memory_summary`, `…_weekly_…`, `…_monthly_…` | submit | memory compression |
+
+Each tool follows the same contract:
+
+- **Name** — `verb_noun`; `get_*` reads, `recall_*` searches memory, `submit_*` ends the turn.
+- **Docstring** — what it does, when to use it, when *not* to, and what comes back.
+- **Schema** — arguments are pydantic models: typed, bounded (`confidence` 0–100, `tp_r`
+  0.5–3.0, enums for actions) and described. The JSON Schema is sent to the provider as the
+  function declaration *and* enforced locally before the engine trusts a field. Unknown
+  arguments are rejected.
+- **Guided error recovery** — a bad call is neither dropped nor fatal. The model gets a
+  structured function response and another turn:
+
+  ```json
+  {"status": "error", "error_type": "validation_error", "tool": "submit_trade_decision",
+   "problems": [{"field": "action", "problem": "Input should be 'LONG', 'SHORT', 'EXIT' or 'WAIT'",
+                 "received": "BUY"},
+                {"field": "confidence", "problem": "Input should be less than or equal to 100",
+                 "received": 140}],
+   "how_to_fix": "Call `submit_trade_decision` again with every listed field corrected. …",
+   "expected_schema": { "…": "…" }, "retries_left": 1}
+  ```
+
+  Unknown tools get the list of available ones; a failing data tool tells the model to stop
+  retrying it and decide with what it has. The loop is bounded: a retry budget for invalid
+  calls, a turn cap, and on the last turn only the `submit_*` tool is offered. If no valid
+  submission arrives, the next model in the route is tried, then a safe default (`WAIT` /
+  `HOLD`) is returned — the trading loop never sees an exception.
+
+### Task-based model routing
+
+`engine/ai/routing.py`
+
+Work is matched to the model that suits it, rather than one primary model with a spare.
+The other model is always the fallback for that task.
+
+| Task | Preferred | Why |
+|---|---|---|
+| `tier1_scan` | fast | every scan, every asset; only screens, anything actionable escalates |
+| `exit_check` | fast | time-critical binary call on an open position |
+| `news_classification` | fast | bulk three-way labelling |
+| `plan_review` | fast | short status check of an existing plan |
+| `tier2_analysis` | deep | the decision that commits risk — quality over latency |
+| `narrative` | deep | low frequency, feeds every later prompt |
+| `daily_plan` | deep | built once, gates every entry that day |
+| `daily_review`, `memory_compression` | deep | written into long-term memory; mistakes persist |
+
+Defaults are `gemini-3.1-flash-lite` (fast) and `gemini-3.5-flash` (deep). Override with
+`AI_MODEL_FAST` / `AI_MODEL_DEEP`, or pin a chain for one task with
+`AI_ROUTE_TIER2_ANALYSIS=modelA,modelB`.
 
 ### AI decides, code constrains
 
@@ -187,6 +271,85 @@ repeating the *same* wrong idea. It aggregates a rolling window of trades per
 required confidence in graded steps (MILD / HIGH / SEVERE — the top step is effectively a
 block) and injects an explicit uppercase warning into the prompt. Three recent wins in that
 direction clear the penalty.
+
+### Human-in-the-loop approval
+
+`engine/approval.py`
+
+No position is opened on the model's say-so alone — or on a mechanical rule's. After the AI
+decision has cleared every hard limit, and immediately before the position is opened, the
+engine asks a person and waits:
+
+```
+AI decision → hard risk limits → ApprovalGate.request() → open position
+```
+
+The request goes to Telegram with **Approve / Reject buttons** (and `/approve <id>`,
+`/reject <id>`, `/pending` commands), showing side, price, stop distance, target, confidence
+and the model's reason. Only the configured chat id can answer.
+
+The gate is strict and **fails closed**:
+
+| Situation | Result |
+|---|---|
+| explicit approval | entry proceeds |
+| explicit rejection | blocked |
+| no answer within `HITL_APPROVAL_TIMEOUT_SEC` (default 120s) | blocked |
+| Telegram not configured, or the request could not be delivered | blocked |
+| same symbol + side declined in the last `HITL_APPROVAL_COOLDOWN_SEC` (default 600s) | blocked without asking again |
+
+All three entry paths are gated — the AI tier-2 entry, the mechanical fallback used when the
+AI is down, and the rule-based reversal strategy. **Exits are deliberately not gated**:
+closing reduces risk, and a stop-loss must never wait for a person. Every request and its
+outcome is appended to `memory_store/approvals.jsonl` and traced.
+
+`HITL_APPROVAL_REQUIRED=false` switches the gate off (entries are then audited as
+`DISABLED`). That is for back-tests and unattended paper runs, not for normal operation.
+
+### Observability
+
+`engine/observability/`
+
+**Structured JSON logs** (`logging_setup.py`, python-json-logger). One object per line, with
+stable fields; existing `logger.info(...)` calls are untouched.
+
+```json
+{"timestamp": "2026-08-22T13:30:05.123Z", "level": "INFO", "logger": "AI", "service": "future-quant-day",
+ "message": "ai_call", "event": "ai_call", "task": "tier2_analysis", "model": "gemini-3.5-flash",
+ "outcome": "ok", "action": "LONG", "confidence": 72.4, "latency_ms": 1840.2,
+ "tool_calls": ["get_recent_candles", "submit_trade_decision"], "validation_errors": 0,
+ "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736", "span_id": "00f067aa0ba902b7"}
+```
+
+**Distributed tracing** (`tracing.py`, OpenTelemetry). One trace per unit of work:
+
+```
+engine.analyze                  asset.symbol
+ ├─ ai.call                     ai.task, ai.model, ai.outcome, ai.latency_ms
+ │   └─ ai.tool                 tool.name, tool.outcome   (one per tool call)
+ └─ approval.request            approval.status, approval.decided_by, approval.latency_sec
+```
+
+Spans go to any OTLP endpoint (`OTEL_EXPORTER_OTLP_ENDPOINT` — Jaeger, Tempo, Cloud Trace via
+the Collector), or to `logs/traces.jsonl` when none is configured. Every log line carries the
+active `trace_id`, so logs and traces join.
+
+**Intent vs. outcome.** The trace id of a decision is stored with its `ShadowTracker`
+verdict. When the market outcome is scored 30 minutes later, the `decision_outcome` log event
+and the `shadow_trades.jsonl` row carry that same id — what the model intended, and what
+actually happened, are one lookup apart.
+
+**Secret and PII redaction** (`redaction.py`). Applied to every log record (through a
+`LogRecord` factory, so the dashboard log stream is covered too), every span attribute, and
+every prompt before it is sent to the LLM:
+
+- exact values of the secrets loaded from the environment (API key, bot token, chat id, …);
+- credential shapes: Google API keys, Telegram bot tokens, bearer tokens, private keys,
+  `password=` / `token:` style pairs;
+- personal data: e-mail addresses and international phone numbers.
+
+Prices, volumes, timestamps and token counters are left alone — the test-suite pins both
+directions.
 
 ### The parallel quant stack (shadow / paper only)
 
@@ -328,13 +491,18 @@ Dependencies:
 | `pytz` | ET / KST session clocks |
 | `requests` | CBOE, news, social feeds |
 | `yfinance` | Yahoo history leg of the bar fusion |
+| `pydantic` | tool argument schemas and validation (`engine/ai/tools.py`) |
+| `python-json-logger` | structured JSON logs |
+| `opentelemetry-api`, `-sdk`, `-exporter-otlp-proto-http` | tracing and OTLP export |
 | `google-genai` | the AI decision layer (`from google import genai`) |
-| `python-telegram-bot` | Telegram alerts |
+| `python-telegram-bot` | Telegram alerts and the approval channel |
 | `playwright` | headless Chromium that captures the IG session token |
 | `pytest` | tests |
 
-The last four are optional in the sense that the code catches `ImportError` and degrades
-gracefully — but the corresponding feature is simply inert without them.
+`google-genai`, `python-telegram-bot` and `playwright` are optional in the sense that the
+code catches `ImportError` and degrades gracefully — but the corresponding feature is simply
+inert without them. Without Telegram there is no approval channel, so with the default
+`HITL_APPROVAL_REQUIRED=true` no entry is ever taken.
 
 ## Configuration
 
@@ -353,6 +521,15 @@ cp .env.example .env    # Windows: copy .env.example .env
 | `TELEGRAM_CHAT_ID` | no | — | Chat that receives alerts and may issue commands. |
 | `DASHBOARD_HOST` | no | `127.0.0.1` | Dashboard bind address. |
 | `DASHBOARD_PORT` | no | `8765` | Dashboard port. |
+| `HITL_APPROVAL_REQUIRED` | no | `true` | Require human approval before every entry. |
+| `HITL_APPROVAL_TIMEOUT_SEC` | no | `120` | How long to wait for an answer before rejecting. |
+| `HITL_APPROVAL_COOLDOWN_SEC` | no | `600` | Do not re-ask a declined symbol+side for this long. |
+| `AI_MODEL_FAST` / `AI_MODEL_DEEP` | no | see routing | Replace the fast / deep model. |
+| `AI_ROUTE_<TASK>` | no | — | Explicit model chain for one task, comma-separated. |
+| `LOG_FORMAT` / `LOG_LEVEL` | no | `json` / `INFO` | `json` or `text`; root log level. |
+| `OTEL_TRACES_EXPORTER` | no | auto | `otlp`, `file`, `console` or `none`. |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | no | — | OTLP/HTTP endpoint; setting it selects `otlp`. |
+| `OTEL_TRACES_FILE` | no | `logs/traces.jsonl` | Span file used by the `file` exporter. |
 
 `.env` and `token.txt` are both in `.gitignore`. Keep them there.
 
@@ -379,20 +556,79 @@ On Windows there are double-click launchers (they use whatever `python` is first
 `check_alive.py` is a small external liveness probe: it checks the heartbeat file's mtime,
 so a supervisor can tell a hung process from a healthy one.
 
+## Docker
+
+```bash
+cp .env.example .env            # fill in your keys
+docker compose up --build       # engine + OpenTelemetry Collector
+```
+
+- `Dockerfile` — `python:3.12-slim`, dependencies and Playwright's Chromium installed at build
+  time, runs as an unprivileged user (uid 10001), `HEALTHCHECK` on the engine heartbeat.
+- `.dockerignore` keeps `.env`, `token.txt` and all trading state out of every image layer;
+  credentials are supplied at run time.
+- `docker-compose.yml` publishes the dashboard on loopback only (it has no authentication),
+  keeps `memory_store/` and `logs/` in named volumes, and sends traces to the bundled
+  collector (`infra/otel-collector.yaml`). Position state files in the project root live in
+  the container's writable layer and are lost when the container is recreated.
+
+## Infrastructure as code
+
+`infra/terraform/` provisions the whole deployment on Google Cloud:
+
+| Resource | Purpose |
+|---|---|
+| VPC + subnet, Cloud Router + NAT | private network; outbound only |
+| firewall rule | SSH from Identity-Aware Proxy only — no other ingress |
+| service account + IAM | least privilege: logs, metrics, traces, its own secrets, image pull |
+| Secret Manager secrets | `GEMINI_API_KEY`, `TELEGRAM_TOKEN`, `TELEGRAM_CHAT_ID` |
+| Artifact Registry | the engine image |
+| Compute Engine VM | Shielded VM, OS Login, **no public IP**, runs the container |
+
+```bash
+cd infra/terraform
+cp terraform.tfvars.example terraform.tfvars     # set project_id
+terraform init && terraform apply
+# then give each secret a value (never through Terraform, so never in state):
+printf '%s' "$GEMINI_API_KEY" | gcloud secrets versions add fqd-gemini-api-key --data-file=-
+```
+
+At boot the VM reads the secrets from Secret Manager into a root-only tmpfs file and starts
+the container with it. The dashboard is reached through an IAP tunnel
+(`terraform output dashboard_tunnel_command`).
+
 ## Tests
 
 ```bash
 python -m pytest tests/ -q
 ```
 
-Around 290 unit tests covering the quant stack (cost reproduction, triple-barrier labelling,
+Around 370 unit tests covering the quant stack (cost reproduction, triple-barrier labelling,
 volatility estimators, OU recovery, Kelly, calibration, multiple-testing correction), bar
 fusion and archiving, the risk caps and entry-timing gates, plan gating, crash resilience,
-reversal logic, CBOE model-free IV, news sentiment, and each of the decoupled alerts. They
-use synthetic data and hit no network.
+reversal logic, CBOE model-free IV, news sentiment, and each of the decoupled alerts — plus
+the agent layer: tool declarations and schemas, the function-calling loop with guided error
+recovery against a scripted model, model routing, the approval gate (including a check that
+every entry path goes through it), JSON logging, tracing and redaction. They use synthetic
+data and hit no network.
+
+`tests/shadow_replay.py` is an offline replay script, not a unit test: it re-runs the recorded
+AI verdicts in `shadow_trades.jsonl` through the confidence-hurdle formula to estimate how a
+change to that formula would have altered which decisions passed.
 
 Three tests skip in this repository: they exercise the statistical harness that lives in the
 excluded `research/` tree (see below).
+
+## Continuous integration
+
+`.github/workflows/ci.yml` runs on every push to `main` and every pull request:
+
+| Job | What it checks |
+|---|---|
+| Unit tests | byte-compiles the tree and runs the full test-suite on Python 3.12 |
+| Secret scan | gitleaks over the full history |
+| Docker image build | builds the image, checks it runs as non-root and imports the engine, validates the compose file |
+| Terraform validate | `terraform init -backend=false` + `terraform validate` |
 
 ## Module layout
 
@@ -405,15 +641,20 @@ excluded `research/` tree (see below).
 | `engine/core.py` | ~2,900 | the analysis cycle — orchestrates data, AI, safeguards, positions |
 | `engine/safeguards.py` | | the nine hard limits |
 | `engine/event_bus.py` | | in-process pub/sub ring buffer |
-| `engine/ai/` | | tiered decision cascade, prompt assembly, Gemini client |
-| `engine/alerts/` | | Telegram transport + command listener |
+| `engine/ai/` | | tiered decision cascade + Gemini client, tool layer (function calling), task-based model routing |
+| `engine/approval.py` | | human-in-the-loop approval gate (fail-closed) |
+| `engine/observability/` | | JSON logging, OpenTelemetry tracing, secret/PII redaction |
+| `engine/alerts/` | | Telegram transport, command listener, approval prompts |
 | `engine/analysis/` | | indicators, regime, GEX, prefilter, bias guard, shadow tracker, news reaction, rumor detection, the three decoupled alerts |
 | `engine/data/` | | IG, Yahoo, CBOE, news, social feeds; bar fusion; bar archive |
 | `engine/memory/` | | L0–L3 store, AI compressor, prompt context builder |
 | `engine/quant/` | | the shadow/paper quant stack (see table above) |
 | `engine/strategy/` | | daily plan, position manager, signal engine, reversal strategy |
 | `dashboard/` | | aiohttp server, shared state, log bridge, static front end |
-| `tests/` | | ~290 pytest/unittest tests + a shadow replay harness |
+| `tests/` | | ~370 pytest/unittest tests + a shadow replay harness |
+| `Dockerfile`, `docker-compose.yml` | | container image and local stack (engine + OTel Collector) |
+| `infra/terraform/` | | Google Cloud deployment as code |
+| `.github/workflows/ci.yml` | | tests, secret scan, image build, Terraform validate |
 
 ## Further reading
 

@@ -33,3 +33,12 @@ venv/
 *.log
 preflight.log
 scratch_*.py
+logs/
+
+# ── Infrastructure state (may contain resource ids / sensitive values) ──
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+crash.log

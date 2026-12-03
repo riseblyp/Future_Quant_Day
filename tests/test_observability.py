@@ -165,6 +165,25 @@ class JsonLoggingTests(unittest.TestCase):
         self.assertEqual(named, [again])
         self.handler = again
 
+    def test_unencodable_characters_do_not_break_logging(self):
+        """Korean Windows consoles are cp949; an em dash must not raise."""
+        raw = io.BytesIO()
+        stream = io.TextIOWrapper(raw, encoding="cp949", errors="strict")
+        handler = obs.configure_logging(level="INFO", fmt="json", stream=stream)
+        errors = []
+        old_raise, logging.raiseExceptions = logging.raiseExceptions, True
+        handler.handleError = lambda record: errors.append(record)
+        try:
+            self.log.info("키 미설정 — 확인 필요")
+            stream.flush()
+        finally:
+            logging.raiseExceptions = old_raise
+            logging.getLogger().removeHandler(handler)
+        self.assertEqual(errors, [])
+        text = raw.getvalue().decode("cp949")
+        self.assertIn("키 미설정", text)
+        self.assertIn("\\u2014", text)
+
     def test_text_format_is_available(self):
         stream = io.StringIO()
         handler = obs.configure_logging(level="INFO", fmt="text", stream=stream)

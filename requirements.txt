@@ -12,9 +12,16 @@ scipy>=1.11           # engine/analysis/gex.py, engine/quant/{prob_model,relval,
 pytz>=2023.3          # ET/KST session clocks (engine/config.py, market_schedule.py)
 requests>=2.31        # CBOE / news / social feeds
 yfinance>=0.2.40      # Yahoo Finance history leg of the bar fusion
+pydantic>=2.6         # engine/ai/tools.py — tool argument schemas + validation
+
+# --- observability (engine/observability/) -----------------------------
+python-json-logger>=3.2                        # structured JSON logs
+opentelemetry-api>=1.27                        # spans (no-op until configured)
+opentelemetry-sdk>=1.27                        # tracer provider + span processors
+opentelemetry-exporter-otlp-proto-http>=1.27   # OTLP/HTTP trace export
 
 # --- optional, but the features below are inert without them ----------
-google-genai>=0.3     # `from google import genai` — the AI decision layer
+google-genai>=3.7     # `from google import genai` — AI layer (function calling with JSON Schema)
 python-telegram-bot>=20.0   # `from telegram import Bot` — Telegram alerts
 playwright>=1.40      # headless Chromium that captures the IG session token
 

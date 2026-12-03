@@ -7,7 +7,6 @@ One trace covers one unit of work end to end, e.g. a scan of one asset:
       └─ ai.call                 (task, model, tokens, fallback used)
            └─ ai.tool            (one span per tool call, incl. validation errors)
       └─ approval.request        (human-in-the-loop gate, decision + latency)
-      └─ position.open
 
 Until `configure_tracing()` is called the OpenTelemetry API hands out no-op
 spans, so importing this module (and running the test-suite) has no side effects.
